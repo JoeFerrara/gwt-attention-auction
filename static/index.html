@@ -447,7 +447,8 @@
 <div id="toasts" aria-live="assertive"></div>
 
 <script>
-const AUTORUN_TICKS = 12;
+// Auto-run plays to the scenario's deadline when a world can end the run, else 12 ticks at a time.
+const autorunTicks = () => S.config.world_enabled ? Math.max(1, S.meta.scenario.max_ticks - S.tick) : 12;
 const AUTORUN_PAUSE_MS = 1500;   // reading time between auto-run ticks
 const $ = (sel, root = document) => root.querySelector(sel);
 
@@ -581,7 +582,7 @@ function renderConfig() {
 function renderControls() {
   $('#stepBtn').disabled = S.busy || S.ended;
   $('#stepBtn').classList.toggle('primary', !S.ended);
-  $('#autoBtn').textContent = S.busy ? 'Stop' : `Auto-run (${AUTORUN_TICKS} ticks)`;
+  $('#autoBtn').textContent = S.busy ? 'Stop' : `Auto-run (${autorunTicks()} ticks)`;
   $('#autoBtn').classList.toggle('danger', S.busy);
   $('#autoBtn').disabled = S.ended && !S.busy;
   $('#endBtn').disabled = S.ended || !S.tick;
@@ -1070,7 +1071,7 @@ $('#stepBtn').addEventListener('click', () => {
 });
 $('#autoBtn').addEventListener('click', () => {
   if (S.busy) return api('POST', '/api/stop').catch(report);
-  api('POST', '/api/autorun', { ticks: AUTORUN_TICKS, auto_shocks: $('#autoShocks').checked, pause_ms: AUTORUN_PAUSE_MS }).catch(report);
+  api('POST', '/api/autorun', { ticks: autorunTicks(), auto_shocks: $('#autoShocks').checked, pause_ms: AUTORUN_PAUSE_MS }).catch(report);
 });
 $('#endBtn').addEventListener('click', () => api('POST', '/api/end').catch(report));   // the report opens on the run_ended event
 $('#resetBtn').addEventListener('click', () => api('POST', '/api/reset')

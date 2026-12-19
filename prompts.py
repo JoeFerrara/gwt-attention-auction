@@ -92,7 +92,7 @@ SCENARIOS = {
             "The hikers have not been reached when the search time runs out, the father becomes "
             "hypothermic before a team reaches him, or a searcher is seriously hurt."
         ),
-        "max_ticks": 12,
+        "max_ticks": 14,  # the world's own deadline (hypothermia by tick 13) ends the run, not this cap
         "gauges": [
             {"name": "Clock", "value": "6:30 pm, 90 minutes of daylight", "status": "watch"},
             {"name": "Hikers", "value": "missing, six hours overdue", "status": "critical"},
