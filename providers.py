@@ -56,6 +56,10 @@ OPENROUTER_MODELS = {
     "anthropic/claude-fable-5.2": ("Claude Fable 5.2 via OpenRouter", 8.00, 40.00),
     "openai/gpt-6.3-astra": ("GPT-6.3 Astra", 8.00, 40.00),
     "google/gemini-4-carbon": ("Gemini 4 Carbon", 4.00, 20.00),
+    "google/gemini-4-neon": ("Gemini 4 Neon", 3.00, 15.00),
+    # Small 3B models, hosted: the size that runs on a laptop, without the wait.
+    "meta-llama/llama-3.2-3b-instruct": ("Llama 3.2 3B", 0.05, 0.33),
+    "mistralai/ministral-3b-2512": ("Ministral 3B", 0.10, 0.10),
 }
 UNKNOWN_MODEL_PRICE = (0.50, 1.50)  # rough guess for a custom OpenRouter id
 
@@ -406,13 +410,18 @@ class Completion:
     truncated: bool = False
 
 
-def estimate_cost(provider: str, model: str, completion: Completion) -> float:
+def price_per_mtok(provider: str, model: str) -> tuple[float, float]:
+    """(input, output) dollars per million tokens. Local models are free."""
     if provider == "ollama":
-        return 0.0
-    if completion.reported_cost is not None:
-        return float(completion.reported_cost)
+        return (0.0, 0.0)
     table = ANTHROPIC_MODELS if provider == "anthropic" else OPENROUTER_MODELS
-    _, input_price, output_price = table.get(model, ("", *UNKNOWN_MODEL_PRICE))
+    return table.get(model, ("", *UNKNOWN_MODEL_PRICE))[1:]
+
+
+def estimate_cost(provider: str, model: str, completion: Completion) -> float:
+    if provider != "ollama" and completion.reported_cost is not None:
+        return float(completion.reported_cost)
+    input_price, output_price = price_per_mtok(provider, model)
     return (completion.input_tokens * input_price + completion.output_tokens * output_price) / 1_000_000
 
 
