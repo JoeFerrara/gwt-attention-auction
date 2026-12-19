@@ -186,9 +186,9 @@ def _resolve_key(env_names: tuple[str, ...], keychain_service: str) -> tuple[str
 
 
 # The hackathon key was lent with a $100 budget, well under the $250 limit
-# OpenRouter enforces on it. Once its usage reaches the cap, calls move to the
-# Mercury key. The switch comes a dollar early so calls in flight between two
-# checks cannot carry the hackathon key past $100.
+# OpenRouter enforces on it. Once its usage reaches the cap, OpenRouter models
+# stop being available. The stop comes a dollar early so calls in flight
+# between two checks cannot carry the key past $100.
 HACKATHON_SPEND_CAP = 100.0
 SPEND_HEADROOM = 1.0
 SPEND_CHECK_SECONDS = 60
@@ -198,11 +198,6 @@ _hackathon_spend = {"usage": None, "checked": 0.0}  # as OpenRouter last reporte
 @lru_cache(maxsize=None)
 def _hackathon_key() -> tuple[str, str]:
     return _resolve_key(("OPENROUTER_API_KEY_HACKATHON", "OPENROUTER_API_KEY"), "OPENROUTER_API_KEY_HACKATHON")
-
-
-@lru_cache(maxsize=None)
-def _mercury_key() -> tuple[str, str]:
-    return _resolve_key(("OPENROUTER_API_KEY_MERCURY",), "OPENROUTER_API_KEY_MERCURY")
 
 
 def _fetch_openrouter_usage(key: str) -> float | None:
@@ -216,7 +211,7 @@ def _fetch_openrouter_usage(key: str) -> float | None:
 
 def hackathon_spent() -> float | None:
     """The hackathon key's usage, checked at most once a minute. A failed
-    check keeps the last figure, so a network blip does not flip the key."""
+    check keeps the last figure, so a network blip changes nothing."""
     key, source = _hackathon_key()
     if "HACKATHON" not in source:
         return None  # a different key, or none: the cap is not about it
@@ -228,15 +223,15 @@ def hackathon_spent() -> float | None:
     return _hackathon_spend["usage"]
 
 
-def openrouter_key() -> tuple[str, str]:
-    """(key, where it came from) for the next OpenRouter call: the hackathon
-    key until it has spent its $100, then the Mercury key."""
-    key, source = _hackathon_key()
+def openrouter_capped() -> bool:
     spent = hackathon_spent()
-    if spent is None or spent < HACKATHON_SPEND_CAP - SPEND_HEADROOM:
-        return (key, source) if key else _mercury_key()
-    key, source = _mercury_key()
-    return (key, f"{source} (the hackathon key has spent its ${HACKATHON_SPEND_CAP:.0f})") if key else ("", "")
+    return spent is not None and spent >= HACKATHON_SPEND_CAP - SPEND_HEADROOM
+
+
+def openrouter_key() -> tuple[str, str]:
+    """(key, where it came from) for the next OpenRouter call, or ("", "")
+    once the hackathon key has spent its budget."""
+    return ("", "") if openrouter_capped() else _hackathon_key()
 
 
 @lru_cache(maxsize=None)
@@ -261,9 +256,8 @@ def unavailable_reason(ref: str) -> str | None:
     if provider == "anthropic" and not anthropic_ready():
         return "ANTHROPIC_API_KEY is not set"
     if provider == "openrouter" and not openrouter_key()[0]:
-        if _hackathon_key()[0]:
-            return (f"the hackathon OpenRouter key has spent its ${HACKATHON_SPEND_CAP:.0f} "
-                    "and OPENROUTER_API_KEY_MERCURY is not set")
+        if openrouter_capped():
+            return f"the hackathon OpenRouter key has spent its ${HACKATHON_SPEND_CAP:.0f} budget"
         return "OPENROUTER_API_KEY_HACKATHON is not set"
     return None
 
@@ -287,7 +281,7 @@ def _ollama_client() -> AsyncOpenAI:
 
 def _openai_client(provider: str) -> AsyncOpenAI:
     """The client for the next call. The OpenRouter key is looked up each
-    time, so a run in progress moves to the Mercury key when the cap is hit."""
+    time, so a run in progress stops using it when the cap is hit."""
     return _openrouter_client(openrouter_key()[0]) if provider == "openrouter" else _ollama_client()
 
 
