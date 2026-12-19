@@ -423,7 +423,7 @@ def build_module_message(
             "ATTENTION CREDITS\n"
             f"You hold {wallet['credits']} attention credits. Your maximum allowed bid this tick is "
             f"{wallet['max_bid']}. Only the winner pays: the second-highest bid plus one, never more "
-            f"than its own bid. Every module earns {wallet['income']} credits per tick, capped at "
+            f"than its own bid. Every module earns {wallet['income']} credit{'' if wallet['income'] == 1 else 's'} per tick, capped at "
             f"{wallet['cap']}. Credits you spend now are attention you cannot buy later."
         )
 

@@ -44,7 +44,7 @@
 
 ## Engine & Server Notes
 - A shock is visible to the modules only on the tick it lands; after that it survives only if a winning broadcast carried it.
-- Fatigue follows the winner sequence under every policy (so a mid-run switch to Habituation/Novelty has history); credits move only under Vickrey, with the +2 income applied after the winner pays.
+- Fatigue follows the winner sequence under every policy (so a mid-run switch to Habituation/Novelty has history); credits move only under Vickrey (start 12, +1 a tick, cap 20), with the income applied after the winner pays.
 - A module whose call fails sits out the tick (`error` set, `eligible: false`). If all five fail, the tick is not counted and queued shocks stay queued.
 - State changes are committed only after all five modules answer, so a stopped or failed tick leaves the run untouched.
 - The SSE error event is named `engine_error`, because `EventSource` reserves `error` for connection failures.

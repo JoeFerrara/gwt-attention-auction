@@ -144,9 +144,9 @@ def test_vickrey_winner_pays_second_price_plus_one_and_losers_keep_credits():
     assert decision.winner == "sentinel"
     assert decision.second_bid == 6
     assert decision.paid == 7  # min(9, 6 + 1)
-    assert g.credits["sentinel"] == 20 - 7 + 2  # pays, then earns the tick's income
-    assert g.credits["pragmatist"] == 22 and g.credits["skeptic"] == 22  # losers pay nothing
-    assert g.credits["empath"] == 22  # modules that sat out still earn income
+    assert g.credits["sentinel"] == 12 - 7 + 1  # pays, then earns the tick's income
+    assert g.credits["pragmatist"] == 13 and g.credits["skeptic"] == 13  # losers pay nothing
+    assert g.credits["empath"] == 13  # modules that sat out still earn income
 
 
 def test_vickrey_payment_never_exceeds_the_winning_bid():
@@ -161,25 +161,25 @@ def test_vickrey_lone_bidder_pays_one():
     assert decision.paid == 1 and decision.second_bid == 0
 
 
-def test_vickrey_bids_are_capped_by_the_wallet_and_income_is_capped_at_30():
+def test_vickrey_bids_are_capped_by_the_wallet_and_income_is_capped_at_20():
     g = gate()
-    g.credits.update(sentinel=3, pragmatist=30)
+    g.credits.update(sentinel=3, pragmatist=20)
     assert g.max_bid("sentinel") == 3 and g.max_bid("pragmatist") == 10
     decision = g.resolve("vickrey", {"sentinel": 10, "pragmatist": 5}, {}, [], [])
     assert decision.valid_bids == {"sentinel": 3, "pragmatist": 5}
     assert decision.winner == "pragmatist"
     assert decision.paid == 4  # min(5, 3 + 1)
-    assert g.credits["pragmatist"] == 28  # 30 - 4 + 2
-    assert g.credits["sentinel"] == 5  # kept its credits, earned 2
-    g.credits["skeptic"] = 29
+    assert g.credits["pragmatist"] == 17  # 20 - 4 + 1
+    assert g.credits["sentinel"] == 4  # kept its credits, earned 1
+    g.credits["skeptic"] = 20
     g.resolve("vickrey", {"sentinel": 1}, {}, [], [])
-    assert g.credits["skeptic"] == 30  # 29 + 2 is capped
+    assert g.credits["skeptic"] == 20  # 20 + 1 is capped
 
 
 def test_credits_only_move_under_vickrey_but_fatigue_always_tracks_wins():
     g = gate()
     g.resolve("naive", {"sentinel": 9, "pragmatist": 2}, {}, [], [])
-    assert set(g.credits.values()) == {20}
+    assert set(g.credits.values()) == {12}
     assert g.fatigue["sentinel"] == 1.0
 
 
@@ -208,6 +208,23 @@ def test_a_naive_tie_stays_with_the_previous_winner():
     decision = gate().decide("naive", {**bids, "skeptic": 6}, {}, [], recent)
     assert decision.tied == ["sentinel", "pragmatist"] and decision.winner == "pragmatist"
     assert gate().decide("naive", {**bids, "skeptic": 6, "empath": 9}, {}, [], recent).winner == "empath"
+
+
+def test_the_plan_is_not_fed_back_to_modules_by_default(monkeypatch):
+    seen = stub_models(monkeypatch, lambda m, t: (f"{m} says {t}", 5))
+
+    async def run():
+        mind = Engine("ollama:stub", "ollama:stub")
+        assert mind.config()["synth_feedback"] is False
+        mind.synth_enabled = False
+        mind.plan = {"bullets": ["SECRET PLAN STEP"], "blind_spot": "none", "tick": 0}
+        await mind.step()
+        mind.configure(synth_feedback=True)  # the toggle still works
+        await mind.step()
+
+    asyncio.run(run())
+    assert all("SECRET PLAN STEP" not in call["user"] for call in seen if call["tick"] == 1)
+    assert all("SECRET PLAN STEP" in call["user"] for call in seen if call["tick"] == 2)
 
 
 def test_level_bids_under_naive_hand_one_module_a_hijack(monkeypatch):
@@ -379,12 +396,13 @@ def test_vickrey_wallet_is_injected_and_failed_modules_sit_out(monkeypatch):
         return await mind.step(), mind
 
     payload, mind = asyncio.run(run())
-    assert all("You hold 20 attention credits" in c["user"] and "maximum allowed bid this tick is 10" in c["user"]
+    assert all("You hold 12 attention credits" in c["user"] and "earns 1 credit per tick, capped at 20" in c["user"] and "maximum allowed bid this tick is 10" in c["user"]
                for c in seen)
     assert payload["winner"] != "sentinel"
     assert payload["proposals"]["sentinel"]["eligible"] is False
     assert payload["paid"] == 6  # four-way tie at 6: pays min(6, 6 + 1)
-    assert mind.gate.credits[payload["winner"]] == 16
+    assert mind.gate.credits[payload["winner"]] == 7  # 12 - 6 + 1
+    assert mind.state()["meta"]["credit_cap"] == 20
 
 
 def test_a_tick_where_every_module_fails_changes_nothing(monkeypatch):
@@ -581,7 +599,7 @@ def test_a_saved_session_survives_a_restart(monkeypatch, tmp_path):
         assert restored[key] == old[key], key
     assert restored["tick"] == 3 and restored["config"]["policy"] == "vickrey"
     assert [run["run_id"] for run in new.runs()] == [1, 2]
-    assert new.tick == 4 and new.feed[-3]["text"] == "QUEUED FOR TICK 4" and new.gate.credits["sentinel"] < 20
+    assert new.tick == 4 and new.feed[-3]["text"] == "QUEUED FOR TICK 4" and new.gate.credits["sentinel"] < 12
     assert asyncio.run(new.reset())["archived_run_id"] == 2 and new.run_id == 3
 
 
@@ -753,7 +771,7 @@ def test_a_stopped_tick_leaves_the_gate_untouched(monkeypatch):
 
     mind = asyncio.run(run())
     assert mind.tick == 0 and mind.feed == [] and mind.winners == []
-    assert mind.gate.credits == {m: 20 for m in IDS} and mind.gate.fatigue == {m: 0.0 for m in IDS}
+    assert mind.gate.credits == {m: 12 for m in IDS} and mind.gate.fatigue == {m: 0.0 for m in IDS}
 
 
 def test_the_scenario_can_change_only_before_the_first_tick(monkeypatch):

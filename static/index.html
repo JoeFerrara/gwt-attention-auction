@@ -684,7 +684,7 @@ function cardBody(id, proposal, mode, tick) {
     chips.push(`<span class="chip" title="1 minus the highest word overlap with the last 3 broadcasts">Novelty ${proposal.novelty.toFixed(2)}</span>`);
   }
   if (scored && policy === 'vickrey') {
-    chips.push(`<span class="chip" title="Attention credits after this tick (earns 2 per tick, capped at ${S.meta.credit_cap})">Wallet ${tick.gate.credits[id]} credits</span>`);
+    chips.push(`<span class="chip" title="Attention credits after this tick (starts at 12, earns 1 per tick, capped at ${S.meta.credit_cap})">Wallet ${tick.gate.credits[id]} credits</span>`);
     if (won) chips.push(`<span class="chip" title="Second-highest bid (${tick.second_bid}) plus one, never more than its own bid">Paid ${tick.paid}</span>`);
     if (proposal.valid_bid < proposal.bid) chips.push(`<span class="chip" title="The wallet could not cover the full bid">Bid capped at ${proposal.valid_bid}</span>`);
   }
