@@ -1,0 +1,25 @@
+{
+  "name": "models-by-seat-naive",
+  "about": "The same 20 cells as models_by_seat.json, played under the Naive gate (highest bid wins, a tie stays with the previous winner) to compare against Habituation.",
+  "scenarios": [
+    "hikers"
+  ],
+  "policy": "naive",
+  "world_model": "anthropic:claude-sonnet-5-5",
+  "auto_shocks": true,
+  "shocks": [],
+  "repeats": 3,
+  "concurrency": 8,
+  "max_cost_per_run": 10,
+  "max_total_cost": 40,
+  "design": {
+    "type": "seat_swap",
+    "baseline": "anthropic:claude-haiku-5-5",
+    "models": {
+      "opus-5.5": "anthropic:claude-opus-5-5",
+      "haiku-5.5": "anthropic:claude-haiku-5-5",
+      "gemini-4-neon": "openrouter:google/gemini-4-neon",
+      "gpt-6.3-astra": "openrouter:openai/gpt-6.3-astra"
+    }
+  }
+}
