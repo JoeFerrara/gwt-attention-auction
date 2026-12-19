@@ -362,8 +362,14 @@ def _salvage_fields(text: str) -> dict:
     return fields
 
 
-def normalize_proposal(text: str) -> ModuleProposal:
-    """Turn whatever a model said into a valid proposal. Never raises."""
+UNPARSEABLE = "Unparseable JSON response"
+
+
+def normalize_proposal(text: str) -> ModuleProposal | None:
+    """Turn a model's reply into a valid proposal, repairing what can be
+    repaired: fenced or chatty JSON, a nested object, truncated JSON whose
+    fields are still readable. Returns None when no thought field can be
+    found, so plain prose never enters the auction. Never raises."""
     data = extract_json(text)
     if data is not None and "thought" not in data:
         nested = [value for value in data.values() if isinstance(value, dict) and "thought" in value]
@@ -371,10 +377,9 @@ def normalize_proposal(text: str) -> ModuleProposal:
     if not data:
         data = _salvage_fields(text or "")
 
-    thought = str(data.get("thought") or "").strip()
-    if not thought:  # no structure at all: the raw words become the thought
-        thought = re.sub(r"<think>.*?</think>", "", text or "", flags=re.S).strip()
-    thought = " ".join(thought.split())
+    thought = " ".join(str(data.get("thought") or "").split())
+    if not thought:
+        return None
     if len(thought) > MAX_THOUGHT_CHARS:
         thought = thought[: MAX_THOUGHT_CHARS - 1].rstrip() + "…"
 
@@ -383,7 +388,7 @@ def normalize_proposal(text: str) -> ModuleProposal:
         stance = next((known for known in STANCES if known in stance), "advance")
 
     return ModuleProposal(
-        thought=thought or "(no thought returned)",
+        thought=thought,
         bid=clamp_bid(data.get("bid")),
         bid_reason=" ".join(str(data.get("bid_reason") or "").split())[:160],
         stance=stance,
@@ -566,7 +571,10 @@ async def propose(ref: str, system: str, user: str) -> dict:
             "model": ref, "latency_ms": 0, "input_tokens": 0, "output_tokens": 0,
             "estimated_cost_usd": 0.0,
         }
-    return {**normalize_proposal(text).model_dump(), "error": None, **metrics}
+    proposal = normalize_proposal(text)
+    if proposal is None:  # the call was paid for, but the module sits this tick out
+        return {"thought": "", "bid": 0, "bid_reason": "", "stance": "", "error": UNPARSEABLE, **metrics}
+    return {**proposal.model_dump(), "error": None, **metrics}
 
 
 async def synthesize(ref: str, system: str, user: str) -> dict:

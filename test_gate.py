@@ -305,15 +305,38 @@ def test_normalize_survives_fences_think_tags_and_chatter():
     assert (proposal.thought, proposal.bid, proposal.stance) == ("Hold the feeder.", 10, "caution")
 
 
-def test_normalize_salvages_truncated_json_and_plain_prose():
+def test_normalize_salvages_truncated_json_but_not_plain_prose():
     truncated = providers.normalize_proposal('{"thought": "Shed 4 MW now", "bid": 8, "bid_reason": "peak in 40')
     assert truncated.thought == "Shed 4 MW now" and truncated.bid == 8
+    unreadable_bid = providers.normalize_proposal('{"thought": "Call the depot.", "bid": "lots"}')
+    assert unreadable_bid.bid == 3 and unreadable_bid.stance == "advance"  # defaults fill real structure only
 
-    prose = providers.normalize_proposal("We should call the depot.")
-    assert prose.thought == "We should call the depot."
-    assert prose.bid == 3 and prose.stance == "advance"  # routine defaults
+    for reply in ("We should call the depot.", "", "<think>bid 9</think> I would shed load.",
+                  '{"bid": 9, "stance": "advance"}', '{"thought": "   ", "bid": 9}'):
+        assert providers.normalize_proposal(reply) is None  # no thought field, no proposal
 
-    assert providers.normalize_proposal("").thought  # never empty, never raises
+
+def test_unparseable_prose_disqualifies_the_module_for_the_tick(monkeypatch):
+    async def fake_complete(ref, system, user, schema, **kwargs):
+        text = ("I think we should shed load immediately." if system == engine.MODULES["sentinel"]["system"] else
+                '{"thought": "Verify the sensor first.", "bid": 4, "bid_reason": "cheap", "stance": "challenge"}')
+        return text, {"model": ref, "latency_ms": 9, "input_tokens": 100, "output_tokens": 20,
+                      "estimated_cost_usd": 0.002}
+
+    monkeypatch.setattr(providers, "complete", fake_complete)
+
+    async def run():
+        mind = Engine("ollama:stub", "ollama:stub")
+        mind.synth_enabled = False
+        return await mind.step(), mind
+
+    payload, mind = asyncio.run(run())
+    sentinel = payload["proposals"]["sentinel"]
+    assert sentinel["error"] == "Unparseable JSON response" and sentinel["eligible"] is False
+    assert sentinel["thought"] == "" and sentinel.get("score") is None
+    assert payload["winner"] != "sentinel"
+    assert sum(p["eligible"] for p in payload["proposals"].values()) == 4
+    assert mind.state()["cost"]["modules"] == pytest.approx(0.01)  # the wasted call is still paid for
 
 
 def test_normalize_unwraps_a_nested_object():

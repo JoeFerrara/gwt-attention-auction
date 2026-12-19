@@ -35,7 +35,7 @@
 - **OpenRouter & Ollama (`AsyncOpenAI`):**
   - OpenRouter base URL: `https://openrouter.ai/api/v1` with `OPENROUTER_API_KEY_HACKATHON` (or `OPENROUTER_API_KEY`).
   - Ollama base URL: `{OLLAMA_BASE_URL}/v1` with dummy key `"ollama"`.
-  - Request `response_format={"type": "json_object"}` and always wrap parsing in a fallback regex JSON extractor + `bid` clamp to `[1, 10]` so a noisy local model never crashes a tick.
+  - Request `response_format={"type": "json_object"}` and always wrap parsing in a fallback regex JSON extractor + `bid` clamp to `[1, 10]` so a noisy local model never crashes a tick. The extractor repairs structure (fences, chatter, a nested object, truncated JSON with readable fields); a reply with no `thought` field at all is not a proposal: the module gets `error: "Unparseable JSON response"` and sits out the tick.
   - Discover local Ollama models dynamically via `GET {OLLAMA_BASE_URL}/api/tags` with a strict 1.0-second timeout; return an empty list silently if Ollama is offline.
   - Send `extra_body={"reasoning_effort": "none"}` to Ollama: local thinking models (qwen3, gemma4) otherwise spend the whole token budget reasoning and return empty content.
   - Curated OpenRouter IDs: `meta-llama/llama-3.3-70b-instruct`, `google/gemini-2.5-flash-lite` (`google/gemini-2.5-flash` was retired from OpenRouter), `openai/gpt-4.1-mini`, `qwen/qwen-2.5-72b-instruct`, plus the flagship tier `anthropic/claude-opus-5.5`, `anthropic/claude-fable-5.2`, `openai/gpt-6.3-astra`, `google/gemini-4-carbon`.
