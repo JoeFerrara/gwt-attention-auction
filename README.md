@@ -41,6 +41,20 @@ Set at least one of these in the environment or in a `.env` file:
 - `OPENROUTER_API_KEY_HACKATHON` or `OPENROUTER_API_KEY`
 - `OLLAMA_BASE_URL` for local models (default `http://localhost:11434`)
 
+## Batch studies
+
+`batch.py` plays many runs without the dashboard and tabulates how they ended.
+
+```bash
+uv run python batch.py studies/models_by_seat.json --estimate   # run count and expected cost
+uv run python batch.py studies/models_by_seat.json              # play the study, or resume it
+uv run python batch.py studies/models_by_seat.json --summary    # tabulate what is on disk
+```
+
+Results go to `data/studies/<name>/`: `runs.jsonl`, `runs.csv` and one
+transcript per run. A study file sets the scenarios, the gate policy, the
+world model, the shocks, the repeats and a cost cap per run and per study.
+
 ## Tests
 
 ```bash
@@ -58,6 +72,7 @@ Model calls are stubbed, so the tests need no keys and no network.
 | `engine.py` | Tick loop, attention gate, world step, telemetry, run archive |
 | `server.py` | FastAPI endpoints and the SSE stream |
 | `static/index.html` | The dashboard, plain HTML with inline CSS and JS |
-| `test_gate.py` | Tests for the gate, isolation, the world and saved sessions |
+| `batch.py` | Headless runner for studies in `studies/` |
+| `test_gate.py` | Tests for the gate, isolation, the world, saved sessions and the batch runner |
 
 Runs are saved to `data/session.json`, which is not committed.

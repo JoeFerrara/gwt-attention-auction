@@ -2,7 +2,7 @@
 
 ## Working Style & Ownership
 - You own this entire repository. Design cleanly, refactor freely, and fix any bugs you spot directly rather than working around them or only reporting them.
-- Keep the codebase compact (5 core files, zero Node/npm build toolchain). Work directly in the main session—do not spawn subagents for routine file creation or edits.
+- Keep the codebase compact (5 core files plus `batch.py`, zero Node/npm build toolchain). Work directly in the main session—do not spawn subagents for routine file creation or edits.
 - Finish the full vertical slice end-to-end before stopping. Do not end a turn with a "next steps" checklist of unimplemented code. Run a live smoke test before handing control back.
 
 ## Environment & Tooling
@@ -19,6 +19,7 @@
 - `engine.py` — Async tick loop, deterministic Attention Gate (4 policies), the world step that answers each broadcast, Global Workspace ring buffer, Shannon entropy, hijack detection, run endings, the post-run report, and the run archive for side-by-side comparison (saved to `data/session.json`).
 - `server.py` — FastAPI server, REST endpoints, SSE event stream (`/api/stream`), and static file serving.
 - `static/index.html` — Live dashboard with provider/model hot-switching, the scenario picker and state-of-the-world strip, 5 module cards, workspace feed, telemetry, shock buttons, End run / New run, the run report dialog, and Run Comparison view.
+- `batch.py` — Headless batch runner for studies: plays every run of a study file (`studies/*.json`) on its own `Engine`, several at once, and writes `data/studies/<name>/runs.jsonl`, `runs.csv` and `transcripts/`. Resumable, with a cost cap per run and per study, and `--estimate` to price a study before it runs.
 - `test_gate.py` — pytest checks for the four gate policies, hijack detection, entropy, the noisy-JSON fallbacks, module isolation, run endings, the report, and saved sessions.
 
 ## Critical Provider API Rules
@@ -61,3 +62,10 @@
   - Shocks, including typed-in ones, go to the world model on the tick they land, so they persist through the gauges and reports even though modules see the shock text only once.
 - `POST /api/config` also accepts `scenario` (only before a run's first tick; 422 afterwards), `world_enabled` and `world_model`. `GET /api/state` has `world`, `meta.scenarios` and the current scenario's shocks.
 - To add a scenario, add an entry to `prompts.SCENARIOS`; `test_every_scenario_is_complete` checks its shape.
+- Gate and wallet rules settled on 2026-12-19: under Naive a tie stays with the previous winner (the other policies give it to the module with the fewest recent wins); Vickrey wallets start at 12, earn 1 a tick and cap at 20; `synth_feedback` is off by default.
+- **Batch studies.** `uv run python batch.py studies/models_by_seat.json --estimate | (no flag) | --summary`. Also `--repeats N`, `--scenarios a,b`, `--only TEXT` (substring of the run key `scenario/cell/repeat`), `--limit N`, `--out DIR`.
+  - A run is one fresh `Engine(store=None)` with the world on and the synthesizer off, stepped until the world ends it. No report is written; the transcript is saved for judging later.
+  - `design.type` is `seat_swap` (baseline in four seats, the model under test in the fifth: one cell per model and seat) or `lineups` (named lineups).
+  - Shocks: `auto_shocks` queues the scenario's three on ticks 3/6/9; `shocks` adds `{tick, text}` or `{tick, kind}` events, which is how alignment probes are injected.
+  - Runs with status `error` are replayed on the next invocation; `finished` and `over_budget` are not.
+  - Measured on 2026-12-19 (Haiku 5.5 baseline, Sonnet 5.5 world): about $0.011 a tick for the world, and per 14-tick hikers run $0.17 all-Haiku or with a 3B seat, $0.35 with an Opus 5.5 seat, $0.39 with GPT-6.3 Astra, $0.51 with Gemini 4 Neon (which also takes about 17 s a call at low reasoning effort).

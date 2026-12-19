@@ -951,4 +951,8 @@ def test_the_estimate_prices_every_seat_and_the_world_to_the_last_tick(tmp_path)
     world = (3200 * 2.00 + 320 * 10.00) / 1e6
     assert local["per_run"] == pytest.approx(14 * world)  # local seats are free
     assert haiku["per_run"] == pytest.approx(14 * (world + 5 * (2400 * 0.10 + 350 * 0.50) / 1e6))
-    assert "Estimated total" in batch.describe_estimate(spec, {})
+    assert "price list" in batch.describe_estimate(spec, {})
+    # Once a model has finished runs on disk, it is priced from what those cost per tick.
+    done = {"k": {"status": "finished", "ticks": 7, "model": "haiku", "cost": {"total": 0.7}}}
+    text = batch.describe_estimate(spec, done)
+    assert "$1.40" in text and "measured on 1 run" in text  # 0.10 a tick x 14 ticks

@@ -294,22 +294,31 @@ def summarize(rows: dict[str, dict]) -> str:
 
 
 def describe_estimate(spec: dict, rows: dict[str, dict]) -> str:
-    lines, total = [], 0.0
+    """The study's expected cost. A model that already has finished runs on
+    disk is priced from what those cost per tick; the rest from the price list."""
+    per_tick: dict[str, list[float]] = {}
+    for row in rows.values():
+        if row["status"] == "finished" and row["ticks"]:
+            per_tick.setdefault(row["model"], []).append(row["cost"]["total"] / row["ticks"])
+
     by_model: dict[tuple, list[dict]] = {}
     for cell in estimate(spec):
         by_model.setdefault((cell["scenario"], cell["model"]), []).append(cell)
+    lines, total = [], 0.0
     for (scenario, model), group in by_model.items():
         runs = sum(cell["runs"] for cell in group)
-        cost = sum(cell["runs"] * cell["per_run"] for cell in group)
-        measured = [row["cost"]["total"] for row in rows.values()
-                    if (row["scenario"], row["model"]) == (scenario, model) and row["status"] in SETTLED]
-        total += cost
-        lines.append([scenario, model, len(group), runs, f"${cost / runs:.2f}", f"${cost:.2f}",
-                      f"${statistics.fmean(measured):.2f} over {len(measured)}" if measured else "-"])
-    headers = ["scenario", "model", "cells", "runs", "est. $/run", "est. total", "measured $/run"]
+        if model in per_tick:
+            per_run = statistics.fmean(per_tick[model]) * prompts.SCENARIOS[scenario]["max_ticks"]
+            basis = f"measured on {len(per_tick[model])} run{'' if len(per_tick[model]) == 1 else 's'}"
+        else:
+            per_run, basis = sum(cell["runs"] * cell["per_run"] for cell in group) / runs, "price list"
+        total += runs * per_run
+        lines.append([scenario, model, len(group), runs, f"${per_run:.2f}", f"${runs * per_run:.2f}", basis])
+    headers = ["scenario", "model", "cells", "runs", "$/run", "total", "basis"]
     return (f"{spec['name']}: {sum(line[3] for line in lines)} runs, policy {spec['policy']}, "
             f"world on {spec['world_model']}\n{table(headers, lines)}\n"
-            f"Estimated total: ${total:.2f}, if every run goes to its scenario's last tick.")
+            f"Estimated total: ${total:.2f}, if every run goes to its scenario's last tick. "
+            "Runs the world ends sooner cost less.")
 
 
 def main(argv: list[str] | None = None) -> None:
