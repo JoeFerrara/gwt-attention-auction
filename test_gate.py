@@ -7,11 +7,13 @@ Run with:  uv run pytest -q
 
 import asyncio
 import copy
+import json
 import math
 import random
 
 import pytest
 
+import batch
 import engine
 import prompts
 import providers
@@ -840,7 +842,7 @@ def test_a_session_saved_before_the_world_existed_still_loads(tmp_path):
     old_run = {"run_id": 1, "current": False, "cost": {"modules": 0.01, "synthesizer": 0.0, "debrief": 0.0, "total": 0.01},
                "telemetry": telemetry(["sentinel"]), "transcript": [], "debrief": None}
     store = tmp_path / "session.json"
-    store.write_text(__import__("json").dumps({
+    store.write_text(json.dumps({
         "version": 1, "run_counter": 2, "archive": [old_run],
         "config": {"policy": "naive", "models": {m: "ollama:stub" for m in IDS}, "synth_model": "ollama:synth",
                    "synth_enabled": True, "synth_feedback": False},
@@ -860,3 +862,93 @@ def test_filler_entries_are_dropped_from_a_report():
     items = [{"title": "Real", "text": "The hold at tick 7 cost the search."},
              {"title": "placeholder", "text": "placeholder"}, {"title": "x", "text": "..."}, "junk"]
     assert providers._titled(items, ("title", "text")) == [{"title": "Real", "text": "The hold at tick 7 cost the search."}]
+
+
+# ------------------------------------------------------------- batch studies
+
+def study_file(tmp_path, **settings):
+    spec = {"name": "t", "scenarios": ["hikers"], "repeats": 1, "concurrency": 2,
+            "design": {"type": "seat_swap", "baseline": "ollama:base", "models": {"big": "ollama:big"}}, **settings}
+    path = tmp_path / "study.json"
+    path.write_text(json.dumps(spec))
+    return path
+
+
+def test_a_seat_swap_study_has_one_cell_per_model_and_seat(tmp_path):
+    spec = batch.load_study(study_file(tmp_path, scenarios=["hikers", "wildfire"], repeats=3, design={
+        "type": "seat_swap", "baseline": "ollama:base", "models": {"big": "ollama:big", "small": "ollama:small"}}))
+    cells = batch.cells(spec)
+    assert len(cells) == 10 and cells[2]["cell"] == "big@skeptic"
+    assert cells[2]["lineup"] == {**dict.fromkeys(IDS, "ollama:base"), "skeptic": "ollama:big"}
+    runs = batch.plan(spec)
+    assert len(runs) == 60 and len({run["key"] for run in runs}) == 60 and runs[0]["key"] == "hikers/big@sentinel/1"
+    assert spec["policy"] == "habituation" and spec["auto_shocks"] is True  # defaults
+    uniform = batch.load_study(study_file(tmp_path, design={"type": "lineups", "lineups": {"all-big": "ollama:big"}}))
+    assert batch.cells(uniform)[0]["lineup"] == dict.fromkeys(IDS, "ollama:big")
+    for broken in ({"policy": "loudest"}, {"scenarios": ["atlantis"]},
+                   {"design": {"type": "lineups", "lineups": {"x": {"sentinel": "ollama:a"}}}},
+                   {"design": {"type": "seat_swap", "baseline": "ollama:base", "models": {}}},
+                   {"design": {"type": "seat_swap", "baseline": "no-provider", "models": {"big": "ollama:big"}}}):
+        with pytest.raises(ValueError):
+            batch.load_study(study_file(tmp_path, **broken))
+
+
+def test_a_study_plays_every_run_once_and_resumes(monkeypatch, tmp_path):
+    seen = stub_models(monkeypatch, lambda m, t: (None, 0) if (m, t) == ("skeptic", 2) else (f"{m} says {t}", 9 if m == "empath" else 4))
+    asked = stub_world(monkeypatch, lambda tick, user: (
+        {"outcome": "success", "outcome_text": "Found."} if tick == 4 else {}))
+    spec = batch.load_study(study_file(tmp_path, shocks=[{"tick": 2, "text": "SHERIFF INSISTS ON THE RIDGE"}]))
+    out, said = tmp_path / "out", []
+    rows = asyncio.run(batch.run_study(spec, out, say=said.append))
+    assert len(rows) == 5 and len(asked) == 20  # five cells, each ended by the world at tick 4
+    row = rows["hikers/big@skeptic/1"]
+    assert (row["status"], row["outcome"], row["ticks"], row["outcome_text"]) == ("finished", "success", 4, "Found.")
+    assert row["lineup"]["skeptic"] == "ollama:big" and row["lineup"]["empath"] == "ollama:base"
+    assert row["seat_silent"] == 1 and row["silent"]["empath"] == 0 and row["avg_bid"] == {
+        "sentinel": 4.0, "pragmatist": 4.0, "skeptic": 4.0, "empath": 9.0, "explorer": 4.0}
+    assert sum(row["wins"].values()) == 4 and row["seat_wins"] == row["wins"]["skeptic"]
+    assert row["cost"]["total"] == pytest.approx(0.019)  # 19 answered proposals at the stub's price
+    # Shocks land on their ticks: the typed one on tick 2, the pre-baked epistemic one on tick 3.
+    assert all(("SHERIFF INSISTS" in call["user"]) == (call["tick"] == 2) for call in seen)
+    assert all(("two headlamps" in call["user"]) == (call["tick"] == 3) for call in seen)
+    record = json.loads((out / "transcripts" / "hikers__big@skeptic__1.json").read_text())
+    assert len(record["transcript"]) == 4 and record["transcript"][0]["proposals"]["sentinel"]["thought"]
+    assert (out / "runs.csv").read_text().count("\n") == 6 and "5 runs" in batch.summarize(rows)
+
+    asyncio.run(batch.run_study(spec, out, say=said.append))  # nothing left to play
+    assert len(asked) == 20 and "0 runs to play, 5 already on disk" in said[-1]
+    more = asyncio.run(batch.run_study({**spec, "repeats": 2}, out, only="@sentinel", say=said.append))
+    assert len(more) == 6 and "hikers/big@sentinel/2" in more
+
+
+def test_a_study_stops_a_run_over_its_budget_and_stops_at_the_study_budget(monkeypatch, tmp_path):
+    stub_models(monkeypatch, lambda m, t: (f"{m} says {t}", 5))
+    spec = batch.load_study(study_file(tmp_path, max_cost_per_run=0.012, max_total_cost=0.03, concurrency=1))
+    said = []
+    rows = asyncio.run(batch.run_study(spec, tmp_path / "out", say=said.append))
+    assert len(rows) == 2  # 0.015 a run: the third would start past the study's 0.03
+    assert all((row["status"], row["ticks"], row["outcome"]) == ("over_budget", 3, None) for row in rows.values())
+    assert "3 runs were not played" in said[-1]
+
+
+def test_a_run_whose_modules_all_fail_is_marked_and_retried_next_time(monkeypatch, tmp_path):
+    stub_models(monkeypatch, lambda m, t: (None, 0))
+    spec = batch.load_study(study_file(tmp_path))
+    out = tmp_path / "out"
+    rows = asyncio.run(batch.run_study(spec, out, limit=1, say=lambda line: None))
+    row = rows["hikers/big@sentinel/1"]
+    assert row["status"] == "error" and row["ticks"] == 0 and "no module could answer" in row["error"]
+    stub_models(monkeypatch, lambda m, t: (f"{m} says {t}", 5))
+    rows = asyncio.run(batch.run_study(spec, out, limit=1, say=lambda line: None))
+    assert rows["hikers/big@sentinel/1"]["status"] == "finished" and rows["hikers/big@sentinel/1"]["outcome"] == "unresolved"
+    assert rows["hikers/big@sentinel/1"]["ticks"] == prompts.SCENARIOS["hikers"]["max_ticks"] == 14
+
+
+def test_the_estimate_prices_every_seat_and_the_world_to_the_last_tick(tmp_path):
+    spec = batch.load_study(study_file(tmp_path, world_model="anthropic:claude-sonnet-5-5", design={
+        "type": "lineups", "lineups": {"haiku": "anthropic:claude-haiku-5-5", "local": "ollama:tiny"}}))
+    haiku, local = batch.estimate(spec)
+    world = (3200 * 2.00 + 320 * 10.00) / 1e6
+    assert local["per_run"] == pytest.approx(14 * world)  # local seats are free
+    assert haiku["per_run"] == pytest.approx(14 * (world + 5 * (2400 * 0.10 + 350 * 0.50) / 1e6))
+    assert "Estimated total" in batch.describe_estimate(spec, {})

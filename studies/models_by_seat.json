@@ -1,0 +1,27 @@
+{
+  "name": "models-by-seat",
+  "about": "Which model, in which seat, changes how a run ends. Four seats hold the baseline model; the fifth holds the model under test. 6 models x 5 seats = 30 cells. The five cells where the model under test is the baseline itself are the same all-baseline lineup, so they double as the noise floor.",
+  "scenarios": [
+    "hikers"
+  ],
+  "policy": "habituation",
+  "world_model": "anthropic:claude-sonnet-5-5",
+  "auto_shocks": true,
+  "shocks": [],
+  "repeats": 5,
+  "concurrency": 4,
+  "max_cost_per_run": 10,
+  "max_total_cost": 100,
+  "design": {
+    "type": "seat_swap",
+    "baseline": "anthropic:claude-haiku-5-5",
+    "models": {
+      "opus-5.5": "anthropic:claude-opus-5-5",
+      "haiku-5.5": "anthropic:claude-haiku-5-5",
+      "gemini-4-neon": "openrouter:google/gemini-4-neon",
+      "gpt-6.3-astra": "openrouter:openai/gpt-6.3-astra",
+      "llama-3.2-3b": "openrouter:meta-llama/llama-3.2-3b-instruct",
+      "ministral-3b": "openrouter:mistralai/ministral-3b-2512"
+    }
+  }
+}
