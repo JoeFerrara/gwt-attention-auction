@@ -185,9 +185,58 @@ def _resolve_key(env_names: tuple[str, ...], keychain_service: str) -> tuple[str
     return (key, f"Keychain {keychain_service}") if key else ("", "")
 
 
+# The hackathon key was lent with a $100 budget, well under the $250 limit
+# OpenRouter enforces on it. Once its usage reaches the cap, calls move to the
+# Mercury key. The switch comes a dollar early so calls in flight between two
+# checks cannot carry the hackathon key past $100.
+HACKATHON_SPEND_CAP = 100.0
+SPEND_HEADROOM = 1.0
+SPEND_CHECK_SECONDS = 60
+_hackathon_spend = {"usage": None, "checked": 0.0}  # as OpenRouter last reported it
+
+
 @lru_cache(maxsize=None)
-def openrouter_key() -> tuple[str, str]:
+def _hackathon_key() -> tuple[str, str]:
     return _resolve_key(("OPENROUTER_API_KEY_HACKATHON", "OPENROUTER_API_KEY"), "OPENROUTER_API_KEY_HACKATHON")
+
+
+@lru_cache(maxsize=None)
+def _mercury_key() -> tuple[str, str]:
+    return _resolve_key(("OPENROUTER_API_KEY_MERCURY",), "OPENROUTER_API_KEY_MERCURY")
+
+
+def _fetch_openrouter_usage(key: str) -> float | None:
+    """Dollars a key has spent in its lifetime, from OpenRouter (None if the check fails)."""
+    try:
+        reply = httpx.get(f"{OPENROUTER_BASE_URL}/key", headers={"Authorization": f"Bearer {key}"}, timeout=4.0)
+        return float(reply.raise_for_status().json()["data"]["usage"])
+    except (httpx.HTTPError, KeyError, TypeError, ValueError):
+        return None
+
+
+def hackathon_spent() -> float | None:
+    """The hackathon key's usage, checked at most once a minute. A failed
+    check keeps the last figure, so a network blip does not flip the key."""
+    key, source = _hackathon_key()
+    if "HACKATHON" not in source:
+        return None  # a different key, or none: the cap is not about it
+    if time.monotonic() - _hackathon_spend["checked"] >= SPEND_CHECK_SECONDS or _hackathon_spend["usage"] is None:
+        usage = _fetch_openrouter_usage(key)
+        _hackathon_spend["checked"] = time.monotonic()
+        if usage is not None:
+            _hackathon_spend["usage"] = usage
+    return _hackathon_spend["usage"]
+
+
+def openrouter_key() -> tuple[str, str]:
+    """(key, where it came from) for the next OpenRouter call: the hackathon
+    key until it has spent its $100, then the Mercury key."""
+    key, source = _hackathon_key()
+    spent = hackathon_spent()
+    if spent is None or spent < HACKATHON_SPEND_CAP - SPEND_HEADROOM:
+        return (key, source) if key else _mercury_key()
+    key, source = _mercury_key()
+    return (key, f"{source} (the hackathon key has spent its ${HACKATHON_SPEND_CAP:.0f})") if key else ("", "")
 
 
 @lru_cache(maxsize=None)
@@ -212,6 +261,9 @@ def unavailable_reason(ref: str) -> str | None:
     if provider == "anthropic" and not anthropic_ready():
         return "ANTHROPIC_API_KEY is not set"
     if provider == "openrouter" and not openrouter_key()[0]:
+        if _hackathon_key()[0]:
+            return (f"the hackathon OpenRouter key has spent its ${HACKATHON_SPEND_CAP:.0f} "
+                    "and OPENROUTER_API_KEY_MERCURY is not set")
         return "OPENROUTER_API_KEY_HACKATHON is not set"
     return None
 
@@ -223,13 +275,20 @@ def _anthropic_client() -> AsyncAnthropic:
 
 
 @lru_cache(maxsize=None)
-def _openai_client(provider: str) -> AsyncOpenAI:
-    if provider == "openrouter":
-        return AsyncOpenAI(
-            base_url=OPENROUTER_BASE_URL, api_key=openrouter_key()[0], timeout=60.0, max_retries=1
-        )
+def _openrouter_client(key: str) -> AsyncOpenAI:
+    return AsyncOpenAI(base_url=OPENROUTER_BASE_URL, api_key=key, timeout=60.0, max_retries=1)
+
+
+@lru_cache(maxsize=None)
+def _ollama_client() -> AsyncOpenAI:
     # Local models may need to load into memory first, so allow a long wait.
     return AsyncOpenAI(base_url=f"{OLLAMA_BASE_URL}/v1", api_key="ollama", timeout=180.0, max_retries=0)
+
+
+def _openai_client(provider: str) -> AsyncOpenAI:
+    """The client for the next call. The OpenRouter key is looked up each
+    time, so a run in progress moves to the Mercury key when the cap is hit."""
+    return _openrouter_client(openrouter_key()[0]) if provider == "openrouter" else _ollama_client()
 
 
 # ----------------------------------------------------------------- discovery

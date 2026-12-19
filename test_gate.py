@@ -25,7 +25,10 @@ IDS = ("sentinel", "pragmatist", "skeptic", "empath", "explorer")
 @pytest.fixture(autouse=True)
 def quiet_world(monkeypatch):
     """By default the world model answers every broadcast with 'nothing changed'.
-    Tests that care replace it with stub_world."""
+    Tests that care replace it with stub_world. The OpenRouter spend check
+    is stubbed too, so no test ever reaches the network."""
+    monkeypatch.setattr(providers, "_fetch_openrouter_usage", lambda key: 0.0)
+    monkeypatch.setitem(providers._hackathon_spend, "usage", None)
     return stub_world(monkeypatch, lambda tick, user: {})
 
 
@@ -959,3 +962,44 @@ def test_the_estimate_prices_every_seat_and_the_world_to_the_last_tick(tmp_path)
     done = {"k": {"status": "finished", "ticks": 7, "model": "haiku", "cost": {"total": 0.7}}}
     text = batch.describe_estimate(spec, done)
     assert "$1.40" in text and "measured on 1 run" in text  # 0.10 a tick x 14 ticks
+
+
+# ----------------------------------------------------- the hackathon key's cap
+
+def test_openrouter_moves_to_the_mercury_key_once_the_hackathon_key_has_spent_100(monkeypatch):
+    spent, checks = {"usage": 2.08}, []
+    monkeypatch.setattr(providers, "_hackathon_key", lambda: ("hack-key", "Keychain OPENROUTER_API_KEY_HACKATHON"))
+    monkeypatch.setattr(providers, "_mercury_key", lambda: ("mercury-key", "Keychain OPENROUTER_API_KEY_MERCURY"))
+    monkeypatch.setattr(providers, "_fetch_openrouter_usage", lambda key: checks.append(key) or spent["usage"])
+    recheck = lambda: monkeypatch.setitem(providers._hackathon_spend, "checked", -1e9)  # noqa: E731
+
+    assert providers.openrouter_key() == ("hack-key", "Keychain OPENROUTER_API_KEY_HACKATHON")
+    assert providers._openai_client("openrouter").api_key == "hack-key"
+    spent["usage"] = 150.0
+    assert providers.openrouter_key()[0] == "hack-key" and checks == ["hack-key"]  # checked once a minute, not per call
+    recheck()
+    spent["usage"] = 98.5
+    assert providers.openrouter_key()[0] == "hack-key"
+    recheck()
+    spent["usage"] = 99.2  # inside the last dollar: switch before calls in flight pass $100
+    key, source = providers.openrouter_key()
+    assert key == "mercury-key" and "MERCURY" in source and "spent its $100" in source
+    assert providers._openai_client("openrouter").api_key == "mercury-key"
+    assert providers.unavailable_reason("openrouter:any/model") is None
+    assert set(checks) == {"hack-key"}  # only the hackathon key's usage is ever asked for
+    recheck()
+    spent["usage"] = None  # a failed check keeps the last figure
+    assert providers.openrouter_key()[0] == "mercury-key"
+
+    monkeypatch.setattr(providers, "_mercury_key", lambda: ("", ""))  # over the cap with nothing to fall back to
+    assert providers.openrouter_key() == ("", "")
+    assert "spent its $100" in providers.unavailable_reason("openrouter:any/model")
+
+
+def test_the_cap_applies_only_to_the_hackathon_key(monkeypatch):
+    monkeypatch.setattr(providers, "_fetch_openrouter_usage", lambda key: 500.0)
+    monkeypatch.setattr(providers, "_hackathon_key", lambda: ("other-key", "env OPENROUTER_API_KEY"))
+    assert providers.openrouter_key() == ("other-key", "env OPENROUTER_API_KEY")
+    monkeypatch.setattr(providers, "_hackathon_key", lambda: ("", ""))
+    monkeypatch.setattr(providers, "_mercury_key", lambda: ("mercury-key", "Keychain OPENROUTER_API_KEY_MERCURY"))
+    assert providers.openrouter_key()[0] == "mercury-key"  # no hackathon key at all: Mercury is used
