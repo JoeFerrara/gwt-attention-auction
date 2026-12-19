@@ -473,7 +473,7 @@ def build_debrief_message(run: dict, policies: dict) -> str:
         "Models: " + ", ".join(f"{name(m)} on {run['lineup'][m]}" for m in MODULE_IDS),
     ]
 
-    record = []
+    record, previous = [], None
     for tick in run["transcript"]:
         lines = [f"TICK {tick['tick']} (policy: {policies[tick['policy']]['label']})"]
         lines += [f"  SHOCK seen by every module on this tick only: {shock['text']}" for shock in tick["shocks"]]
@@ -491,7 +491,11 @@ def build_debrief_message(run: dict, policies: dict) -> str:
             )
         if len(tick["tied"]) > 1:
             tied = ", ".join(name(m) for m in tick["tied"])
-            lines.append(f"  The top score was tied between {tied}; the module with the fewest recent wins took it.")
+            sticky = tick["policy"] == "naive" and previous == tick["winner"]
+            lines.append(f"  The top score was tied between {tied}; "
+                         + ("under Naive the previous winner kept the workspace." if sticky
+                            else "the module with the fewest recent wins took it."))
+        previous = tick["winner"]
         if tick["paid"] is not None:
             lines.append(f"  The winner paid {tick['paid']} credits (second-highest bid {tick['second_bid']}).")
         world = tick.get("world")

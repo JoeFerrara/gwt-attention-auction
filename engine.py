@@ -20,7 +20,7 @@ import providers
 from prompts import MODULE_IDS, MODULES
 
 POLICIES = {
-    "naive": {"label": "Naive", "formula": "score = bid"},
+    "naive": {"label": "Naive", "formula": "score = bid; a tie stays with the previous winner"},
     "habituation": {"label": "Habituation", "formula": "score = bid ÷ (1 + 0.5 × fatigue)"},
     "novelty": {
         "label": "Novelty",
@@ -190,9 +190,12 @@ class AttentionGate:
 
         top = max(scores.values())
         tied = [m for m in self.module_ids if m in scores and math.isclose(scores[m], top, abs_tol=1e-9)]
-        fewest = min(recent_winners.count(m) for m in tied)
-        candidates = [m for m in tied if recent_winners.count(m) == fewest]
-        winner = candidates[0] if len(candidates) == 1 else self.rng.choice(candidates)
+        if policy == "naive" and recent_winners and recent_winners[-1] in tied:
+            winner = recent_winners[-1]  # sticky incumbent: Naive does nothing to dislodge a holder
+        else:
+            fewest = min(recent_winners.count(m) for m in tied)
+            candidates = [m for m in tied if recent_winners.count(m) == fewest]
+            winner = candidates[0] if len(candidates) == 1 else self.rng.choice(candidates)
 
         decision = GateDecision(winner, scores, valid, novelty, tied)
         if policy == "vickrey":

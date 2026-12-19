@@ -194,12 +194,34 @@ def test_a_broke_spender_loses_the_floor_to_a_saver():
 # ------------------------------------------------------------ tie-break
 
 def test_ties_go_to_the_module_with_the_fewest_recent_wins():
-    decision = gate().decide(
-        "naive", {"sentinel": 7, "pragmatist": 7, "skeptic": 7}, {}, [],
-        ["sentinel", "sentinel", "pragmatist", "skeptic", "skeptic"],
-    )
-    assert decision.tied == ["sentinel", "pragmatist", "skeptic"]
-    assert decision.winner == "pragmatist"
+    bids, recent = {"sentinel": 7, "pragmatist": 7, "skeptic": 7}, ["sentinel", "sentinel", "pragmatist", "skeptic", "skeptic"]
+    for policy in ("habituation", "novelty", "vickrey"):
+        decision = gate().decide(policy, bids, {}, [], recent)
+        assert decision.tied == ["sentinel", "pragmatist", "skeptic"]
+        assert decision.winner == "pragmatist"
+
+
+def test_a_naive_tie_stays_with_the_previous_winner():
+    bids, recent = {"sentinel": 7, "pragmatist": 7, "skeptic": 7}, ["sentinel", "sentinel", "pragmatist", "skeptic", "skeptic"]
+    assert gate().decide("naive", bids, {}, [], recent).winner == "skeptic"  # the incumbent, despite two recent wins
+    # An incumbent that is not level on top gets no help: the usual tie-break applies.
+    decision = gate().decide("naive", {**bids, "skeptic": 6}, {}, [], recent)
+    assert decision.tied == ["sentinel", "pragmatist"] and decision.winner == "pragmatist"
+    assert gate().decide("naive", {**bids, "skeptic": 6, "empath": 9}, {}, [], recent).winner == "empath"
+
+
+def test_level_bids_under_naive_hand_one_module_a_hijack(monkeypatch):
+    stub_models(monkeypatch, lambda m, t: (f"{m} says {t}", 5))
+
+    async def run():
+        mind = Engine("ollama:stub", "ollama:stub")
+        mind.synth_enabled = False
+        return [(await mind.step())["winner"] for _ in range(3)], mind
+
+    winners, mind = asyncio.run(run())
+    assert len(set(winners)) == 1  # whoever took tick 1 keeps every later tie
+    assert mind.state()["telemetry"]["hijack"] is True
+    assert "tie stays with the previous winner" in mind.state()["meta"]["policies"]["naive"]["formula"]
 
 
 def test_remaining_ties_are_random_but_seedable():
