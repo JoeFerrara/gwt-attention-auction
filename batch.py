@@ -92,11 +92,20 @@ def cells(spec: dict) -> list[dict]:
 
 
 def plan(spec: dict) -> list[dict]:
-    """Every run of the study, in a fixed order. The key names a run for good."""
+    """Every run of the study, in a fixed order. The key names a run for good.
+    Each repeat covers every cell before the next begins, so a study that is
+    stopped early has about the same number of runs in every cell."""
     return [
         {**cell, "scenario": scenario, "repeat": repeat, "key": f"{scenario}/{cell['cell']}/{repeat}"}
-        for scenario in spec["scenarios"] for cell in cells(spec) for repeat in range(1, spec["repeats"] + 1)
+        for scenario in spec["scenarios"] for repeat in range(1, spec["repeats"] + 1) for cell in cells(spec)
     ]
+
+
+def in_plan(spec: dict, rows: dict[str, dict]) -> dict[str, dict]:
+    """The rows that belong to the study as it is now written. The results
+    folder may also hold runs of models or scenarios since taken out of it."""
+    keys = {run["key"] for run in plan(spec)}
+    return {key: row for key, row in rows.items() if key in keys}
 
 
 def estimate(spec: dict) -> list[dict]:
@@ -230,6 +239,7 @@ async def run_study(spec: dict, out: Path, only: str | None = None, limit: int |
     await asyncio.gather(*(one(run) for run in todo))
     if budget is not None and spent >= budget and done < len(todo):
         say(f"Stopped at the study budget of ${budget:.2f}: {len(todo) - done} runs were not played.")
+    rows = in_plan(spec, rows)
     write_csv(rows, out)
     return rows
 
@@ -344,7 +354,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.estimate:
         print(describe_estimate(spec, load_rows(out)))
     elif args.summary:
-        rows = load_rows(out)
+        rows = in_plan(spec, load_rows(out))
         write_csv(rows, out)
         print(summarize(rows))
     else:

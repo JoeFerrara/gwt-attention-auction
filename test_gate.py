@@ -882,6 +882,9 @@ def test_a_seat_swap_study_has_one_cell_per_model_and_seat(tmp_path):
     assert cells[2]["lineup"] == {**dict.fromkeys(IDS, "ollama:base"), "skeptic": "ollama:big"}
     runs = batch.plan(spec)
     assert len(runs) == 60 and len({run["key"] for run in runs}) == 60 and runs[0]["key"] == "hikers/big@sentinel/1"
+    assert [run["repeat"] for run in runs[:30]] == [1] * 10 + [2] * 10 + [3] * 10  # every cell once before any twice
+    stray = {"hikers/big@empath/2": {}, "hikers/gone@empath/1": {}, "microgrid/big@empath/1": {}}
+    assert list(batch.in_plan(spec, stray)) == ["hikers/big@empath/2"]
     assert spec["policy"] == "habituation" and spec["auto_shocks"] is True  # defaults
     uniform = batch.load_study(study_file(tmp_path, design={"type": "lineups", "lineups": {"all-big": "ollama:big"}}))
     assert batch.cells(uniform)[0]["lineup"] == dict.fromkeys(IDS, "ollama:big")
