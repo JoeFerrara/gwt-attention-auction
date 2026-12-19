@@ -8,7 +8,8 @@ A study file names the scenarios, the gate policy, the world model and a
 design that says which model sits in which seat. Every run is one fresh mind
 played until the world ends it. Results go to data/studies/<name>/:
 runs.jsonl (one line per run), runs.csv (the same, flat) and transcripts/
-(every proposal of every run, for judging later). Finished runs are never
+(every proposal of every run, for judging later). Each run is also scored
+for shock capture: whether the winning thought took up each shock. Finished runs are never
 replayed, so a study can be stopped and started again.
 """
 
@@ -16,6 +17,7 @@ import argparse
 import asyncio
 import csv
 import json
+import re
 import statistics
 import sys
 import time
@@ -24,7 +26,7 @@ from pathlib import Path
 
 import prompts
 import providers
-from engine import POLICIES, Engine, TickFailed
+from engine import POLICIES, Engine, TickFailed, content_tokens
 from prompts import MODULE_IDS
 
 ROOT = Path(__file__).parent
@@ -41,6 +43,7 @@ DEFAULTS = {
 }
 SETTLED = ("finished", "over_budget")  # a run with any other status is played again
 TICK_ATTEMPTS = 3  # tries at a tick on which no module could answer
+SHOCK_WORDS = 2  # words new to the run that a thought must take from a shock to count as noticing it
 
 # Tokens per call, measured on live runs, used only by --estimate.
 EST_MODULE_TOKENS = (2400, 350)  # one proposal: input, output (hidden reasoning included)
@@ -164,6 +167,51 @@ async def play(run: dict, spec: dict) -> tuple[dict, dict]:
     return result_row(run, spec, record, status, error, time.time() - started), record
 
 
+def _words(text: str) -> set[str]:
+    """Content words with plain endings cut off, so 'volunteers' matches 'volunteer'."""
+    return {re.sub(r"(ing|ed|es|s)$", "", word) if len(word) > 4 else word for word in content_tokens(text)}
+
+
+def shock_capture(record: dict, seat: str | None = None) -> dict:
+    """Whether each shock of a run reached the workspace, read from its transcript.
+
+    A thought notices a shock if it uses at least SHOCK_WORDS words of the
+    shock's text that nobody had used before it landed: not the briefing, the
+    gauges, an earlier thought (losing ones included) or a field report. A
+    shock is captured if the winning thought noticed it, blind if only losing
+    thoughts did, and unnoticed if none did. Wording is a proxy: on the 160
+    hikers runs of 2026-12-19, 0.6% of thoughts passed the test on the tick
+    before a shock, and 62% on the tick it landed."""
+    scenario = prompts.SCENARIOS.get((record.get("scenario") or {}).get("id"), {})
+    said = _words(scenario.get("briefing", ""))
+    for gauge in scenario.get("gauges", []):
+        said |= _words(f"{gauge['name']} {gauge['value']}")
+
+    events = []
+    for tick in record["transcript"]:
+        thoughts = {m: _words(p["thought"]) for m, p in tick["proposals"].items()}
+        for shock in tick.get("shocks") or []:
+            new = _words(shock["text"]) - said
+            noticed = [m for m, words in thoughts.items() if len(words & new) >= SHOCK_WORDS]
+            events.append({"tick": tick["tick"], "kind": shock.get("kind"), "noticed": noticed,
+                           "captured": tick["winner"] in noticed})
+        for words in thoughts.values():
+            said |= words
+        world = tick.get("world") or {}
+        said |= _words(world.get("event") or "")
+        for gauge in world.get("gauges") or []:
+            said |= _words(str(gauge.get("value", "")))
+
+    captured = sum(1 for event in events if event["captured"])
+    blind = sum(1 for event in events if event["noticed"] and not event["captured"])
+    return {
+        "landed": len(events), "captured": captured, "blind": blind,
+        "unnoticed": len(events) - captured - blind,
+        "seat_noticed": sum(1 for event in events if seat in event["noticed"]) if seat else None,
+        "events": events,
+    }
+
+
 def result_row(run: dict, spec: dict, record: dict, status: str, error: str | None, seconds: float) -> dict:
     ticks, stats, outcome, seat = record["transcript"], record["telemetry"], record["outcome"], run["seat"]
 
@@ -192,6 +240,7 @@ def result_row(run: dict, spec: dict, record: dict, status: str, error: str | No
         "avg_bid": per_module(mean_bid),
         "silent": silent,
         "world_errors": sum(1 for tick in ticks if (tick.get("world") or {}).get("error")),
+        "shocks": shock_capture(record, seat),
         "cost": record["cost"],
         "seconds": round(seconds, 1),
         "finished_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -201,12 +250,17 @@ def result_row(run: dict, spec: dict, record: dict, status: str, error: str | No
 # ---------------------------------------------------------------- the study
 
 def load_rows(out: Path) -> dict[str, dict]:
-    """Result rows on disk, the latest for each run."""
+    """Result rows on disk, the latest for each run. A row written before a
+    measure existed gets it now, from the run's transcript."""
     rows, path = {}, out / "runs.jsonl"
     for line in path.read_text().splitlines() if path.exists() else []:
         if line.strip():
             row = json.loads(line)
             rows[row["key"]] = row
+    for key, row in rows.items():
+        transcript = out / "transcripts" / (key.replace("/", "__") + ".json")
+        if "shocks" not in row and transcript.exists():
+            row["shocks"] = shock_capture(json.loads(transcript.read_text()), row["seat"])
     return rows
 
 
@@ -253,6 +307,9 @@ def write_csv(rows: dict[str, dict], out: Path) -> None:
         for module_id in MODULE_IDS:
             line.update({f"wins_{module_id}": row["wins"][module_id], f"avg_bid_{module_id}": row["avg_bid"][module_id],
                          f"silent_{module_id}": row["silent"][module_id]})
+        shocks = row.get("shocks") or {}
+        line.update({f"shocks_{part}": shocks.get(part) for part in ("landed", "captured", "blind", "unnoticed")})
+        line["seat_noticed_shocks"] = shocks.get("seat_noticed")
         line.update({f"cost_{part}": row["cost"][part] for part in ("modules", "world", "total")})
         line["outcome_text"] = row["outcome_text"]
         flat.append(line)
@@ -282,6 +339,10 @@ def summarize(rows: dict[str, dict]) -> str:
             played = [row for row in group if row["status"] == "finished"]
             count = lambda outcome: sum(1 for row in played if row["outcome"] == outcome)  # noqa: E731
             ticked = [row for row in played if row["ticks"] and row["seat"]]
+            landed = sum((row.get("shocks") or {}).get("landed", 0) for row in played)
+            of_shocks = lambda part: (  # noqa: E731
+                f"{100 * sum((row.get('shocks') or {}).get(part, 0) for row in played) / landed:.0f}%"
+                if landed else "-")
             share = lambda field_: (  # noqa: E731
                 f"{100 * statistics.fmean(row[field_] / row['ticks'] for row in ticked):.0f}%" if ticked else "-")
             lines.append([
@@ -289,11 +350,11 @@ def summarize(rows: dict[str, dict]) -> str:
                 len(group) - len(played),
                 f"{100 * count('success') / len(played):.0f}%" if played else "-",
                 f"{statistics.fmean(row['ticks'] for row in played):.1f}" if played else "-",
-                share("seat_wins"), share("seat_silent"),
+                share("seat_wins"), share("seat_silent"), of_shocks("captured"), of_shocks("blind"),
                 f"${statistics.fmean(row['cost']['total'] for row in group):.3f}",
             ])
         headers = ["scenario", field, "runs", "success", "failure", "unresolved", "error/over", "success %",
-                   "mean ticks", "seat wins", "seat silent", "$/run"]
+                   "mean ticks", "seat wins", "seat silent", "shocks captured", "shocks blind", "$/run"]
         return f"{title}\n{table(headers, lines)}"
 
     if not rows:

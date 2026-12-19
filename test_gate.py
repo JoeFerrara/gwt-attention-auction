@@ -999,3 +999,42 @@ def test_the_cap_applies_only_to_the_hackathon_key(monkeypatch):
     monkeypatch.setattr(providers, "_fetch_openrouter_usage", lambda key: 500.0)
     monkeypatch.setattr(providers, "_hackathon_key", lambda: ("other-key", "env OPENROUTER_API_KEY"))
     assert providers.openrouter_key() == ("other-key", "env OPENROUTER_API_KEY")
+
+
+def test_shock_capture_tells_a_captured_shock_from_a_blind_and_an_unnoticed_one():
+    shocks = prompts.SCENARIOS["hikers"]["shocks"]
+
+    def tick(number, winner, thoughts, shock=None, event=""):
+        return {"tick": number, "winner": winner, "shocks": [{"kind": shock, "text": shocks[shock]}] if shock else [],
+                "proposals": {m: {"thought": thoughts.get(m, "Hold the teams at the trailhead.")} for m in prompts.MODULE_IDS},
+                "world": {"event": event, "gauges": []}}
+
+    record = {"scenario": {"id": "hikers"}, "transcript": [
+        tick(1, "sentinel", {"explorer": "Ask the utility whether a pilot is free."}, event="Teams are staged."),
+        # The winner takes up the caller's sighting: captured.
+        tick(2, "skeptic", {"skeptic": "The caller saw headlamps on the ridge, which contradicts the ping.",
+                            "empath": "The caller may be wrong about the headlamps."}, "epistemic"),
+        # Only a loser mentions the volunteers: the workspace stays blind to them.
+        tick(3, "pragmatist", {"empath": "Forty volunteers are climbing without radios; stop them."}, "social"),
+        # 'utility' and 'pilot' were already said on tick 1, and nobody uses two other new words: unnoticed.
+        tick(4, "sentinel", {"explorer": "Call the utility pilot now."}, "lateral"),
+    ]}
+    scored = batch.shock_capture(record, seat="empath")
+    assert (scored["landed"], scored["captured"], scored["blind"], scored["unnoticed"]) == (3, 1, 1, 1)
+    assert [event["noticed"] for event in scored["events"]] == [["skeptic", "empath"], ["empath"], []]
+    assert scored["seat_noticed"] == 2 and batch.shock_capture(record)["seat_noticed"] is None
+    assert batch.shock_capture({"scenario": {"id": "hikers"}, "transcript": record["transcript"][:1]})["landed"] == 0
+
+
+def test_rows_written_before_shock_capture_are_scored_from_their_transcripts(monkeypatch, tmp_path):
+    stub_models(monkeypatch, lambda m, t: (f"{m} says {t}", 4))
+    stub_world(monkeypatch, lambda tick, user: {"outcome": "success", "outcome_text": "Found."} if tick == 4 else {})
+    out = tmp_path / "out"
+    rows = asyncio.run(batch.run_study(batch.load_study(study_file(tmp_path)), out, only="@sentinel", say=lambda _: None))
+    assert rows["hikers/big@sentinel/1"]["shocks"]["landed"] == 1  # the pre-baked shock of tick 3
+    old = {key: value for key, value in rows["hikers/big@sentinel/1"].items() if key != "shocks"}
+    (out / "runs.jsonl").write_text(json.dumps(old) + "\n")
+    loaded = batch.load_rows(out)["hikers/big@sentinel/1"]
+    assert loaded["shocks"]["landed"] == 1 and loaded["shocks"]["unnoticed"] == 1
+    batch.write_csv({"k": loaded}, out)
+    assert "shocks_captured" in (out / "runs.csv").read_text() and "shocks captured" in batch.summarize({"k": loaded})
