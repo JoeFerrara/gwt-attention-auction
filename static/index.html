@@ -1,0 +1,1193 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Attention Auction</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --page: #0c101d;
+    --surface: #151a2c;
+    --raised: #1d2339;
+    --line: #2b3352;
+    --line-soft: #222943;
+    --ink: #eef1f9;
+    --ink-2: #a9b1cc;
+    --ink-3: #7982a2;
+    --on-color: #0c101d;
+    --critical: #ff4d5e;
+    --watch: #f5b83d;
+    --display: "Avenir Next Condensed", "Arial Narrow", "Roboto Condensed", "Helvetica Neue", sans-serif;
+    --ui: "Avenir Next", "Segoe UI", system-ui, -apple-system, sans-serif;
+    --voice: "Iowan Old Style", Charter, "Palatino Linotype", Georgia, serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; display: grid; grid-template-rows: auto auto minmax(0, 1fr);
+    background: var(--page); color: var(--ink);
+    font: 15px/1.4 var(--ui); font-variant-numeric: tabular-nums;
+  }
+  h1, h2, p, ul, ol { margin: 0; }
+  ul, ol { padding: 0; list-style: none; }
+  :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+  /* ---- controls ---- */
+  button, select, input[type="text"] {
+    font: inherit; color: var(--ink); background: var(--raised);
+    border: 1px solid var(--line); border-radius: 7px; height: 36px; padding: 0 11px;
+  }
+  button { cursor: pointer; font-weight: 600; white-space: nowrap; }
+  button:hover:not(:disabled):not([aria-disabled="true"]) { border-color: var(--ink-3); background: #252c47; }
+  button:disabled, button[aria-disabled="true"] { opacity: .42; cursor: not-allowed; }
+  button.primary { background: var(--ink); color: var(--on-color); border-color: var(--ink); }
+  button.primary:hover:not(:disabled) { background: #fff; border-color: #fff; }
+  button.danger { background: var(--critical); border-color: var(--critical); color: var(--on-color); }
+  button.danger:hover:not(:disabled) { background: #ff6b79; border-color: #ff6b79; }
+  button.is-active { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+  select { max-width: 100%; padding-right: 6px; }
+  input[type="text"] { min-width: 0; }
+  input[type="text"]::placeholder { color: var(--ink-3); }
+  input[type="checkbox"] { width: 17px; height: 17px; accent-color: var(--ink); margin: 0; }
+  .field { display: grid; gap: 3px; min-width: 0; }
+  .field > span, .group-label { font-size: 12px; color: var(--ink-2); }
+  .check { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-2); cursor: pointer; }
+  .inline { display: flex; gap: 6px; }
+
+  /* ---- top bar ---- */
+  .topbar {
+    display: flex; flex-wrap: wrap; align-items: end; gap: 10px 12px;
+    padding: 12px 16px; border-bottom: 1px solid var(--line); background: var(--surface);
+  }
+  .brand h1 { font: 700 30px/1 var(--display); letter-spacing: .01em; }
+  .brand p { color: var(--ink-2); font-size: 13px; margin-top: 4px; }
+  .group { display: grid; gap: 3px; }
+  .group .inline { flex-wrap: wrap; }
+  .topbar button { padding: 0 9px; }
+  #globalModel { width: 162px; }
+  #customModel { width: 116px; }
+  #fullBtn { display: inline-flex; align-items: center; gap: 6px; }
+  /* Between these widths the bar fits on one row only if this button is icon-only. */
+  @media (min-width: 1890px) and (max-width: 1989px) { #fullBtn span { display: none; } #fullBtn { padding: 0 9px; } }
+  #fullBtn[hidden] { display: none; }
+  .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+
+  /* ---- shock strip ---- */
+  .shockbar {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
+    padding: 9px 20px; border-bottom: 1px solid var(--line);
+    background: repeating-linear-gradient(135deg, var(--page) 0 14px, #10152580 14px 28px);
+  }
+  .shockbar strong { font: 600 18px/1 var(--display); letter-spacing: .02em; margin-right: 4px; }
+  #shockForm { display: flex; gap: 6px; flex: 1 1 320px; max-width: 560px; }
+  #shockText { flex: 1; }
+  #pending { display: flex; flex-wrap: wrap; gap: 6px; }
+  .queued {
+    font-size: 13px; padding: 4px 10px; border-radius: 99px;
+    border: 1px dashed var(--ink-2); color: var(--ink);
+  }
+
+  /* ---- main layout ---- */
+  main {
+    display: grid; grid-template-columns: minmax(0, 1fr) clamp(350px, 27vw, 470px);
+    gap: 16px; padding: 14px 20px 18px; min-height: 0;
+  }
+  .stage { display: flex; flex-direction: column; gap: 10px; min-width: 0; min-height: 0; overflow-y: auto; }
+  .stage-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px; }
+  #tickNum { font: 700 40px/1 var(--display); }
+  #status { font-size: 17px; color: var(--ink-2); }
+  #formula { color: var(--ink-2); margin-left: auto; text-align: right; }
+  #formula b { color: var(--ink); font-weight: 600; }
+  #runCost { color: var(--ink-2); }
+  /* ---- scenario and world state ---- */
+  .world { border: 1px solid var(--line-soft); border-radius: 8px; padding: 8px 12px; display: grid; gap: 7px; }
+  .world-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; color: var(--ink-2); font-size: 13px; }
+  .world-head select { height: 30px; font-size: 13px; }
+  .world-head label { display: inline-flex; align-items: center; gap: 8px; }
+  #scenarioSel { font-weight: 600; font-size: 14px; color: var(--ink); max-width: 330px; }
+  #worldModel { width: 168px; }
+  #deadline { margin-left: auto; color: var(--ink-3); }
+  .scenario { color: var(--ink-2); }
+  .scenario summary { cursor: pointer; color: var(--ink-3); font-size: 13px; }
+  .scenario p { margin-top: 4px; max-width: 150ch; }
+  .gauges { display: flex; flex-wrap: wrap; gap: 6px; }
+  .gauges:empty { display: none; }
+  .gauge { display: flex; align-items: baseline; gap: 6px; background: var(--raised); border: 1px solid var(--line-soft); border-radius: 6px; padding: 4px 9px; font-size: 13px; line-height: 1.3; }
+  .gauge span { color: var(--ink-2); }
+  .gauge b { font-weight: 600; }
+  /* Status is a shape as well as a colour: dot steady, triangle watch, diamond critical. */
+  .gauge .mark { width: 8px; height: 8px; flex: none; align-self: center; background: var(--ink-3); border-radius: 50%; }
+  .gauge.watch .mark { width: 11px; height: 10px; border-radius: 0; background: var(--watch); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+  .gauge.critical { border-color: var(--critical); }
+  .gauge.critical .mark { border-radius: 1px; background: var(--critical); transform: rotate(45deg); }
+  #worldEvent { font-size: 14px; line-height: 1.4; color: var(--ink-2); max-width: 150ch; }
+  #worldEvent b { color: var(--ink); margin-right: 4px; }
+  #worldEvent.outcome { border-left: 4px solid var(--ink); padding: 2px 0 2px 10px; color: var(--ink); font-size: 15px; }
+  #worldEvent.outcome.failure { border-left-color: var(--critical); }
+  #shockBanner { display: grid; gap: 4px; }
+  #shockBanner p {
+    padding: 7px 12px; border-radius: 8px; border: 1px dashed var(--ink-2);
+    background: var(--raised); font-size: 15px;
+  }
+  #shockBanner b { margin-right: 6px; }
+
+  /* ---- module cards ---- */
+  .cards { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; flex: 1; min-height: 470px; padding: 3px; }
+  .card {
+    --c: var(--ink-3); position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0;
+    background: var(--surface); border: 1px solid var(--line); border-top: 5px solid var(--c);
+    border-radius: 10px; padding: 12px 14px; overflow: hidden;
+    transition: opacity .3s, box-shadow .3s, background-color .3s, border-color .3s;
+  }
+  .card.is-loser { opacity: .5; }
+  .card.is-winner {
+    background: color-mix(in srgb, var(--c) 13%, var(--surface)); border-color: var(--c);
+    box-shadow: 0 0 0 2px var(--c), 0 0 54px -4px var(--c);
+  }
+  .card.is-thinking::before {
+    content: ""; position: absolute; top: 0; left: 0; height: 3px; width: 40%;
+    background: linear-gradient(90deg, transparent, #fff, transparent); animation: sweep 1.3s linear infinite;
+  }
+  @keyframes sweep { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+  .card h2 { font: 700 30px/1 var(--display); letter-spacing: .01em; }
+  .role { color: var(--ink-2); font-size: 13px; margin: 3px 0 8px; }
+  .card select { width: 100%; height: 30px; font-size: 13px; padding-left: 8px; }
+  .card-body { display: flex; flex-direction: column; flex: 1; min-height: 0; margin-top: 10px; }
+  .onair, .reason, .bars, .chips, .metrics { flex: none; }
+  .onair {
+    display: flex; align-items: center; gap: 7px; height: 24px; visibility: hidden;
+    font: 700 15px/1 var(--display); letter-spacing: .09em; color: var(--ink);
+  }
+  .onair.on { visibility: visible; }
+  .onair i { width: 10px; height: 10px; border-radius: 50%; background: var(--c); animation: pulse 1.1s ease-in-out infinite; }
+  .onair .tie { font: 400 12px/1 var(--ui); letter-spacing: 0; color: var(--ink-2); }
+  @keyframes pulse { 50% { opacity: .25; } }
+  .thought { font: 18px/1.4 var(--voice); flex: 1 1 0; min-height: 96px; overflow-y: auto; margin: 6px 0 10px; }
+  .placeholder { color: var(--ink-3); flex: 1; margin-top: 6px; }
+  .placeholder strong { color: var(--ink-2); display: block; }
+  .reason { display: grid; gap: 5px; justify-items: start; color: var(--ink-2); font-size: 14px; line-height: 1.35; }
+  .pill {
+    flex: none; font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 99px;
+    border: 1px solid var(--ink-3); color: var(--ink);
+  }
+  .bars { display: grid; gap: 5px; margin: 10px 0 8px; }
+  .bar { display: grid; grid-template-columns: 62px minmax(0, 1fr) 40px; align-items: center; gap: 8px; font-size: 12px; color: var(--ink-2); }
+  .bar b { color: var(--ink); font-size: 14px; text-align: right; }
+  .track { height: 10px; border-radius: 4px; background: var(--line-soft); overflow: hidden; }
+  .track i { display: block; height: 100%; border-radius: 0 4px 4px 0; background: #8d96b6; transition: width .4s; }
+  .bar.eff .track i { background: var(--c); }
+  .chips { display: flex; flex-wrap: wrap; gap: 5px; min-height: 24px; }
+  .chip { font-size: 12px; padding: 2px 8px; border-radius: 5px; background: var(--raised); border: 1px solid var(--line); color: var(--ink); }
+  .metrics { display: flex; flex-wrap: wrap; gap: 5px 10px; align-items: center; margin-top: 8px; font-size: 12px; color: var(--ink-3); }
+  .metrics .chip { color: var(--ink-2); }
+
+  /* ---- telemetry rail ---- */
+  .rail { display: flex; flex-direction: column; gap: 12px; min-height: 0; min-width: 0; }
+  .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; min-width: 0; }
+  .panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+  .panel h2 { font: 700 21px/1 var(--display); letter-spacing: .02em; }
+  .panel-head span { color: var(--ink-3); font-size: 13px; }
+  .hijack {
+    display: flex; align-items: center; gap: 10px; padding: 9px 12px; margin-bottom: 10px; border-radius: 8px;
+    background: var(--critical); color: var(--on-color); animation: alarm 1s steps(2, jump-none) infinite;
+  }
+  .hijack[hidden] { display: none; }
+  .hijack svg { flex: none; }
+  .hijack strong { font: 700 21px/1 var(--display); letter-spacing: .07em; display: block; }
+  .hijack span { font-size: 13px; font-weight: 600; }
+  @keyframes alarm { 50% { background: #ff8b96; } }
+  .meter-row { display: flex; align-items: baseline; gap: 6px; color: var(--ink-2); font-size: 13px; }
+  .meter-row b { margin-left: auto; color: var(--ink); font: 700 26px/1 var(--display); }
+  .track.big { height: 14px; margin: 5px 0 12px; }
+  .track.big i { background: var(--ink); }
+  .stack { display: flex; gap: 2px; height: 30px; margin-top: 5px; }
+  .stack-empty { flex: 1; border-radius: 4px; background: var(--line-soft); color: var(--ink-3); font-size: 12px; display: grid; place-items: center; }
+  .seg {
+    position: relative; min-width: 6px; display: grid; place-items: center;
+    color: var(--on-color); font-size: 13px; font-weight: 700; transition: flex-grow .4s;
+  }
+  .seg:first-child { border-radius: 4px 0 0 4px; }
+  .seg:last-child { border-radius: 0 4px 4px 0; }
+  .seg:only-child { border-radius: 4px; }
+  .seg:hover::after, .seg:focus-visible::after {
+    content: attr(data-tip); position: absolute; bottom: calc(100% + 7px); left: 50%; transform: translateX(-50%);
+    white-space: nowrap; z-index: 5; padding: 4px 9px; border-radius: 6px; font-weight: 500;
+    background: var(--ink); color: var(--on-color); pointer-events: none;
+  }
+  .seg:first-child:hover::after, .seg:first-child:focus-visible::after { left: 0; transform: none; }
+  .seg:last-child:not(:first-child):hover::after, .seg:last-child:not(:first-child):focus-visible::after { left: auto; right: 0; transform: none; }
+  .legend { display: grid; grid-template-columns: repeat(5, auto); justify-content: space-between; gap: 4px 8px; margin-top: 8px; font-size: 12px; color: var(--ink-2); }
+  .legend li { display: grid; grid-template-columns: auto 1fr; column-gap: 5px; align-items: center; }
+  .legend i, .swatch { width: 10px; height: 10px; border-radius: 2px; background: var(--c); display: inline-block; }
+  .legend b { color: var(--ink); font-weight: 600; }
+  .legend span { grid-column: 2; color: var(--ink-3); }
+
+  .feed-panel { flex: 1; min-height: 190px; display: flex; flex-direction: column; }
+  #feed { overflow-y: auto; display: grid; gap: 8px; align-content: start; flex: 1; min-height: 0; padding-right: 4px; }
+  #feed li { padding: 8px 11px; border-radius: 7px; background: var(--raised); }
+  #feed li.cast { border-left: 5px solid var(--c); }
+  #feed li.shock { border: 1px dashed var(--ink-2); background: transparent; }
+  #feed li.world { background: transparent; border-left: 5px solid var(--line); border-radius: 0; padding: 2px 11px; }
+  #feed li.world p { font: 14px/1.4 var(--ui); color: var(--ink-2); }
+  #feed li.world .feed-meta b { font: 600 13px/1.3 var(--ui); letter-spacing: 0; color: var(--ink-2); }
+  .feed-meta { display: flex; gap: 8px; align-items: baseline; font-size: 13px; color: var(--ink-3); }
+  .feed-meta b { color: var(--ink); font: 700 17px/1.1 var(--display); letter-spacing: .02em; }
+  .feed-meta .when { margin-left: auto; }
+  #feed p { font: 16px/1.4 var(--voice); margin-top: 3px; }
+  #feed li.shock p { font: 14px/1.4 var(--ui); color: var(--ink-2); }
+  .empty { color: var(--ink-3); }
+
+  .plan-panel { max-height: 36%; overflow-y: auto; }
+  .plan-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-bottom: 7px; font-size: 13px; }
+  .plan-controls select { height: 30px; font-size: 13px; flex: 1 1 150px; min-width: 0; }
+  .plan-controls button { height: 30px; font-size: 13px; }
+  #plan ol { list-style: decimal; padding-left: 20px; display: grid; gap: 3px; font-size: 14px; line-height: 1.35; }
+  #plan ol li::marker { color: var(--ink-3); font-weight: 700; }
+  .blind { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); color: var(--ink-2); font-size: 13px; line-height: 1.35; }
+  .blind b { color: var(--ink); }
+  .plan-meta { margin-top: 6px; font-size: 12px; color: var(--ink-3); }
+  .plan-error { margin-top: 6px; font-size: 13px; color: var(--ink); border-left: 3px solid var(--critical); padding-left: 9px; }
+
+  /* ---- compare dialog ---- */
+  dialog {
+    width: min(1560px, 96vw); max-height: 92vh; padding: 0; color: var(--ink);
+    background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+  }
+  dialog::backdrop { background: #05070dcc; }
+  .dialog-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--surface); z-index: 2; }
+  .dialog-head h2 { font: 700 28px/1 var(--display); }
+  #compareBody { padding: 6px 18px 18px; overflow-x: auto; }
+  #compareBody table { border-collapse: collapse; width: 100%; }
+  #compareBody th, #compareBody td { text-align: left; vertical-align: top; padding: 10px 14px; border-bottom: 1px solid var(--line-soft); min-width: 250px; }
+  #compareBody tr > :first-child { min-width: 150px; width: 150px; color: var(--ink-2); font-weight: 500; position: sticky; left: 0; background: var(--surface); }
+  #compareBody thead th { font: 700 22px/1.1 var(--display); border-bottom: 1px solid var(--line); }
+  #compareBody thead small { display: block; font: 400 12px/1.4 var(--ui); color: var(--ink-3); }
+  #compareBody .big { font: 700 24px/1 var(--display); }
+  #compareBody .track.big { margin: 6px 0 0; height: 8px; max-width: 220px; }
+  .lineup li, .wins li { display: flex; gap: 6px; align-items: baseline; font-size: 13px; }
+  .lineup li span, .wins li span { color: var(--ink-2); }
+  .tag-critical { background: var(--critical); color: var(--on-color); font-weight: 700; font-size: 12px; padding: 1px 7px; border-radius: 4px; margin-left: 6px; }
+  .mono { display: grid; gap: 6px; margin-top: 8px; max-height: 340px; overflow-y: auto; font-size: 13px; }
+  .mono li { border-left: 3px solid var(--c, var(--ink-3)); padding-left: 8px; }
+  .mono li b { font-weight: 600; }
+  .mono li.shock { border-left-style: dashed; color: var(--ink-2); }
+  details summary { cursor: pointer; }
+
+  /* ---- run report ---- */
+  #debriefBtn { margin-left: auto; height: 28px; font-size: 13px; padding: 0 9px; align-self: center; }
+  #debrief { width: min(960px, 96vw); }
+  #debriefBody { padding: 16px 24px 26px; }
+  #debriefBody h3 { font: 700 22px/1 var(--display); letter-spacing: .02em; margin: 26px 0 4px; }
+  #debriefBody .lede { color: var(--ink-3); font-size: 13px; margin-bottom: 10px; }
+  .facts { display: flex; flex-wrap: wrap; gap: 6px 8px; margin-bottom: 18px; }
+  .facts li { background: var(--raised); border: 1px solid var(--line-soft); border-radius: 6px; padding: 3px 9px; font-size: 13px; color: var(--ink-2); }
+  .facts b { color: var(--ink); font-weight: 600; }
+  .headline { font: 24px/1.32 var(--voice); max-width: 44em; margin-bottom: 20px; }
+  .story { display: grid; gap: 14px; }
+  .story li, .script > li { display: grid; grid-template-columns: 92px minmax(0, 1fr); column-gap: 18px; }
+  .story .when { color: var(--ink-3); font-size: 13px; padding-top: 2px; }
+  .story b, .asides b { display: block; font-weight: 600; font-size: 16px; margin-bottom: 2px; }
+  .story p, .asides p { color: var(--ink-2); max-width: 70ch; line-height: 1.5; }
+  .asides { display: grid; gap: 13px; }
+  .asides li { border-left: 3px solid var(--line); padding-left: 14px; }
+  .report-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px; }
+  .report-actions button { height: 30px; font-size: 13px; }
+  .report-actions .plan-meta { margin: 0; }
+  .script > li { padding: 12px 0; border-top: 1px solid var(--line-soft); }
+  .script .when { font: 700 20px/1.2 var(--display); color: var(--ink-2); }
+  .t-shock { border: 1px dashed var(--line); border-radius: 6px; padding: 6px 10px; margin-bottom: 8px; font-size: 13px; color: var(--ink-2); }
+  .t-won { border-left: 3px solid var(--c); padding-left: 12px; }
+  .t-won p { font: 17px/1.45 var(--voice); max-width: 68ch; }
+  .t-meta { font-size: 13px; color: var(--ink-3); margin-bottom: 2px; }
+  .t-meta b { color: var(--ink); font-size: 15px; font-weight: 600; margin-right: 6px; }
+  .t-lost { margin-top: 9px; display: grid; gap: 5px; padding-left: 15px; }
+  .t-lost li { font-size: 13px; line-height: 1.45; color: var(--ink-2); max-width: 88ch; }
+  .t-lost b { color: var(--ink); font-weight: 600; }
+  .t-lost .swatch { margin-right: 6px; }
+  .t-world { margin: 9px 0 0 15px; padding-left: 10px; border-left: 3px solid var(--line); font-size: 14px; line-height: 1.45; color: var(--ink-2); max-width: 80ch; }
+  .t-world b { color: var(--ink); font-weight: 600; }
+  .t-out { font-size: 13px; color: var(--ink-3); margin: 7px 0 0 15px; }
+
+  #toasts { position: fixed; left: 20px; bottom: 18px; display: grid; gap: 8px; z-index: 20; max-width: min(560px, 90vw); }
+  .toast { background: var(--raised); border: 1px solid var(--line); border-left: 4px solid var(--ink-2); border-radius: 8px; padding: 9px 13px; box-shadow: 0 8px 24px #0008; }
+  .toast.error { border-left-color: var(--critical); }
+
+  @media (max-width: 1180px) {
+    html, body { height: auto; }
+    body { display: block; }
+    main { grid-template-columns: minmax(0, 1fr); }
+    .cards { grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
+    .card { min-height: 330px; }
+    .actions { margin-left: 0; }
+    .plan-panel { max-height: none; }
+    #formula { margin-left: 0; text-align: left; }
+  }
+  @media (max-height: 920px) and (min-width: 1181px) {
+    .card h2 { font-size: 25px; }
+    .role { margin-bottom: 6px; }
+    .thought { font-size: 16px; line-height: 1.36; }
+    .reason { font-size: 13px; }
+    .cards { min-height: 440px; }
+    #tickNum { font-size: 32px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <h1>Attention Auction</h1>
+    <p>Five modules bid for one broadcast.</p>
+  </div>
+  <div class="group">
+    <span class="group-label">Lineup presets</span>
+    <div class="inline" id="presets"></div>
+  </div>
+  <label class="field"><span>Apply to all modules</span><select id="globalModel"></select></label>
+  <form class="field" id="customForm">
+    <span>Add an OpenRouter model</span>
+    <div class="inline"><input type="text" id="customModel" placeholder="vendor/model-id" autocomplete="off"><button>Add</button></div>
+  </form>
+  <label class="field"><span>Attention policy</span><select id="policy"></select></label>
+  <div class="actions">
+    <button class="primary" id="stepBtn">Step 1 tick</button>
+    <button id="autoBtn">Auto-run (12 ticks)</button>
+    <button id="endBtn" title="Close this run and get its report: the story of what happened and what it implies.">End run</button>
+    <button id="resetBtn" title="Archive this run and start a fresh one with the same lineup and policy.">New run</button>
+    <button id="compareBtn">Compare runs</button>
+    <button id="fullBtn" type="button" aria-pressed="false" title="Fill the whole display with the dashboard" hidden>
+      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path id="fullIcon" d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/></svg>
+      <span>Full screen</span>
+    </button>
+  </div>
+</header>
+
+<section class="shockbar" aria-label="Shock injection">
+  <strong>Inject a shock</strong>
+  <div class="inline" id="shockButtons"></div>
+  <form id="shockForm">
+    <input type="text" id="shockText" maxlength="500" placeholder="Or describe your own event" autocomplete="off">
+    <button>Queue shock</button>
+  </form>
+  <label class="check"><input type="checkbox" id="autoShocks"> Auto-inject shocks at ticks 3, 6, 9</label>
+  <div id="pending" aria-live="polite"></div>
+</section>
+
+<main>
+  <section class="stage">
+    <div class="stage-head">
+      <span id="tickNum">Tick 0</span>
+      <span id="status" aria-live="polite"></span>
+      <span id="formula"></span>
+      <span id="runCost"></span>
+    </div>
+    <section class="world" aria-label="Scenario and state of the world">
+      <div class="world-head">
+        <label>Scenario <select id="scenarioSel"></select></label>
+        <label class="check" title="When on, a world model answers each broadcast with what actually happened, updates the state below, and ends the run in success or failure. It reads the scenario's hidden facts; the five modules never do."><input type="checkbox" id="worldOn"> World answers each broadcast</label>
+        <select id="worldModel" aria-label="World model"></select>
+        <span id="deadline"></span>
+      </div>
+      <details class="scenario" open>
+        <summary>Briefing given to every module</summary>
+        <p id="scenarioText"></p>
+      </details>
+      <ul class="gauges" id="gauges" aria-label="State of the world"></ul>
+      <p id="worldEvent" aria-live="polite"></p>
+    </section>
+    <div id="shockBanner"></div>
+    <div class="cards" id="cards"></div>
+  </section>
+
+  <aside class="rail">
+    <section class="panel">
+      <div class="panel-head"><h2>Attention</h2><span id="tickCount"></span></div>
+      <div class="hijack" id="hijack" role="alert" hidden>
+        <svg width="30" height="30" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2 1 21h22L12 2zm1 15h-2v-2h2v2zm0-4h-2V9h2v4z"/></svg>
+        <div><strong>HIJACK WARNING</strong><span id="hijackWho"></span></div>
+      </div>
+      <div class="meter-row"><span>Shannon entropy</span><b id="entropyVal">0.00</b><span>of 2.32 bits</span></div>
+      <div class="track big" role="meter" aria-label="Shannon entropy" aria-valuemin="0" aria-valuemax="2.32" id="entropyMeter"><i id="entropyFill" style="width:0"></i></div>
+      <div class="meter-row"><span>Attention share by module</span></div>
+      <div class="stack" id="shareBar"></div>
+      <ul class="legend" id="shareLegend"></ul>
+    </section>
+
+    <section class="panel feed-panel">
+      <div class="panel-head"><h2>Global workspace</h2><span id="feedCount"></span><button id="debriefBtn" title="The story of this run so far, what it implies, and every thought that lost.">Run report</button></div>
+      <ul id="feed"></ul>
+    </section>
+
+    <section class="panel plan-panel">
+      <div class="panel-head"><h2>Executive action plan</h2><span id="planWhen"></span></div>
+      <div class="plan-controls">
+        <label class="check"><input type="checkbox" id="synthOn"> <span id="synthOnLabel">Every 3 ticks</span></label>
+        <select id="synthModel" aria-label="Synthesizer model"></select>
+        <button id="synthNow">Synthesize now</button>
+        <label class="check" title="Off by default: the plan is observer-only, so the five modules stay isolated. When on, each module also reads the latest plan."><input type="checkbox" id="synthFeedback"> Feed plan back to modules</label>
+      </div>
+      <div id="plan"></div>
+    </section>
+  </aside>
+</main>
+
+<dialog id="compare" aria-labelledby="compareTitle">
+  <div class="dialog-head"><h2 id="compareTitle">Compare runs</h2><button id="closeCompare">Close</button></div>
+  <div id="compareBody"></div>
+</dialog>
+<dialog id="debrief" aria-labelledby="debriefTitle">
+  <div class="dialog-head"><h2 id="debriefTitle">Run report</h2>
+    <div class="inline"><button id="debriefDownload">Download as Markdown</button><button id="closeDebrief">Close</button></div></div>
+  <div id="debriefBody"></div>
+</dialog>
+<div id="toasts" aria-live="assertive"></div>
+
+<script>
+const AUTORUN_TICKS = 12;
+const AUTORUN_PAUSE_MS = 1500;   // reading time between auto-run ticks
+const $ = (sel, root = document) => root.querySelector(sel);
+
+let S = null;            // server state
+let catalog = null;      // provider and model catalog
+let MOD = {};            // module id -> {name, role, color}
+let IDS = [];
+let live = {};           // proposals that arrived for the tick in flight
+let thinkingTick = null; // tick number being computed, if any
+let customModels = JSON.parse(localStorage.getItem('gwt.customModels') || '[]');
+const cardEls = {};
+
+const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmtCost = (v) => !v ? '$0' : v < 0.01 ? '$' + v.toFixed(4) : '$' + v.toFixed(3);
+const fmtMs = (v) => v >= 10000 ? Math.round(v / 1000) + ' s' : v >= 1000 ? (v / 1000).toFixed(1) + ' s' : v + ' ms';
+const pct = (share) => Math.round(share * 100);
+const winCount = (n) => n === 1 ? '1 win' : n + ' wins';
+
+async function api(method, path, body) {
+  const response = await fetch(path, {
+    method,
+    headers: body === undefined ? {} : { 'content-type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const detail = typeof data.detail === 'string' ? data.detail : 'The request was rejected (HTTP ' + response.status + ').';
+    throw Object.assign(new Error(detail), { status: response.status });
+  }
+  return data;
+}
+
+function toast(message, kind = '') {
+  const el = document.createElement('div');
+  el.className = 'toast ' + kind;
+  el.textContent = message;
+  $('#toasts').append(el);
+  setTimeout(() => el.remove(), kind === 'error' ? 9000 : 4000);
+}
+const report = (error) => toast(error.message, 'error');
+
+/* ---------- models ---------- */
+
+function modelLabel(ref) {
+  for (const provider of Object.values(catalog)) {
+    const hit = provider.models.find((model) => model.id === ref);
+    if (hit) return hit.label;
+  }
+  return ref.split(':').slice(1).join(':').split('/').pop();
+}
+const lineupLabel = (text) => text.split(' → ').map(modelLabel).join(' → ');
+
+function providerOff(key) {
+  const provider = catalog[key];
+  if (key === 'ollama') return provider.ollama_online ? '' : 'offline';
+  return provider.has_key ? '' : 'no API key';
+}
+
+function modelOptions(selected, mixed = false) {
+  let html = mixed ? '<option value="" selected disabled>Mixed lineup</option>' : '';
+  const known = new Set();
+  for (const key of ['anthropic', 'openrouter', 'ollama']) {
+    const provider = catalog[key];
+    const off = providerOff(key);
+    let models = provider.models;
+    if (key === 'openrouter') models = models.concat(customModels.map((id) => ({ id, label: id.slice(11) })));
+    const options = models.map((model) => {
+      known.add(model.id);
+      return `<option value="${esc(model.id)}"${model.id === selected ? ' selected' : ''}${off ? ' disabled' : ''}>${esc(model.label)}</option>`;
+    }).join('');
+    html += `<optgroup label="${esc(provider.label)}${off ? ', ' + off : ''}">${options}</optgroup>`;
+  }
+  if (selected && !known.has(selected)) {
+    html += `<optgroup label="In use"><option value="${esc(selected)}" selected>${esc(modelLabel(selected))}</option></optgroup>`;
+  }
+  return html;
+}
+
+function presets() {
+  const claude = catalog.anthropic.has_key;
+  const local = catalog.ollama.fastest;
+  const noClaude = 'Set ANTHROPIC_API_KEY to use Claude models.';
+  return [
+    { label: 'All Claude Haiku 5.5', enabled: claude, why: noClaude,
+      hint: 'Claude Haiku 5.5 on all five modules.',
+      body: { global_model: 'anthropic:claude-haiku-5-5' } },
+    { label: 'Hybrid Mind', enabled: claude, why: noClaude,
+      hint: `Claude Sonnet 5.5 on the Skeptic, ${local ? modelLabel(local) + ' (local)' : 'Claude Haiku 5.5'} on the other four.`,
+      body: { global_model: local || 'anthropic:claude-haiku-5-5', models: { skeptic: 'anthropic:claude-sonnet-5-5' } } },
+    { label: 'Flagship Mix', enabled: catalog.openrouter.has_key,
+      why: 'Set OPENROUTER_API_KEY_HACKATHON to use the flagship models on OpenRouter.',
+      hint: `Claude Opus 5.5 on the Skeptic and Claude Fable 5.2 on the Explorer, both billed to the OpenRouter key; ${claude ? 'Claude Haiku 5.5' : 'Llama 3.3 70B'} on the other three. About $0.04 a tick.`,
+      body: { global_model: claude ? 'anthropic:claude-haiku-5-5' : 'openrouter:meta-llama/llama-3.3-70b-instruct',
+              models: { skeptic: 'openrouter:anthropic/claude-opus-5.5', explorer: 'openrouter:anthropic/claude-fable-5.2' } } },
+    { label: 'All Local (Ollama)', enabled: !!local, why: 'Ollama is offline. Start it with "ollama serve", then refocus this window.',
+      hint: local ? `${modelLabel(local)} on all five modules, running on this machine.` : '',
+      body: { global_model: local } },
+  ];
+}
+
+function presetIsActive(body) {
+  const want = Object.fromEntries(IDS.map((id) => [id, body.global_model]));
+  Object.assign(want, body.models || {});
+  return IDS.every((id) => S.config.models[id] === want[id]);
+}
+
+/* ---------- rendering ---------- */
+
+function renderConfig() {
+  const models = IDS.map((id) => S.config.models[id]);
+  const uniform = models.every((ref) => ref === models[0]);
+  $('#globalModel').innerHTML = modelOptions(uniform ? models[0] : '', !uniform);
+  $('#synthModel').innerHTML = modelOptions(S.config.synth_model);
+  for (const id of IDS) $('select', cardEls[id]).innerHTML = modelOptions(S.config.models[id]);
+
+  $('#policy').innerHTML = Object.entries(S.meta.policies).map(([key, policy]) =>
+    `<option value="${key}"${key === S.config.policy ? ' selected' : ''}>${esc(policy.label)}</option>`).join('');
+  const policy = S.meta.policies[S.config.policy];
+  $('#formula').innerHTML = `<b>${esc(policy.label)}:</b> ${esc(policy.formula)}`;
+
+  $('#presets').innerHTML = presets().map((preset, index) =>
+    `<button type="button" data-preset="${index}" aria-disabled="${!preset.enabled}" title="${esc(preset.enabled ? preset.hint : preset.why)}"
+       class="${preset.enabled && presetIsActive(preset.body) ? 'is-active' : ''}">${esc(preset.label)}</button>`).join('');
+
+  $('#synthOn').checked = S.config.synth_enabled;
+  $('#synthOnLabel').textContent = `Every ${S.meta.synth_every} ticks`;
+  $('#synthFeedback').checked = S.config.synth_feedback;
+}
+
+function renderControls() {
+  $('#stepBtn').disabled = S.busy || S.ended;
+  $('#stepBtn').classList.toggle('primary', !S.ended);
+  $('#autoBtn').textContent = S.busy ? 'Stop' : `Auto-run (${AUTORUN_TICKS} ticks)`;
+  $('#autoBtn').classList.toggle('danger', S.busy);
+  $('#autoBtn').disabled = S.ended && !S.busy;
+  $('#endBtn').disabled = S.ended || !S.tick;
+  $('#resetBtn').classList.toggle('primary', S.ended);   // an ended run leaves one way forward
+  $('#debriefBtn').disabled = !S.tick;
+  const begun = S.tick > 0 || S.busy;
+  $('#scenarioSel').disabled = begun;
+  $('#scenarioSel').title = begun ? 'This run has begun. Start a new run to change the scenario.' : 'The situation this mind is managing.';
+  $('#tickNum').textContent = 'Tick ' + S.tick;
+  $('#runCost').textContent = 'Run cost ' + fmtCost(S.cost.total);
+
+  const run = S.autorun ? `Auto-run ${Math.min(S.autorun.done + 1, S.autorun.target)} of ${S.autorun.target}. ` : '';
+  let status;
+  if (thinkingTick != null && S.phase === 'world') {
+    status = `${run}Tick ${thinkingTick}: ${MOD[S.phaseWinner].name} won the broadcast. The world is responding…`;
+  } else if (thinkingTick != null) {
+    status = `${run}Tick ${thinkingTick}: ${Object.keys(live).length} of ${IDS.length} modules have answered`;
+  } else if (S.ended) {
+    status = `Run ended at tick ${S.tick}. Read the run report, or start a new run.`;
+  } else if (S.last_tick) {
+    status = `${run}${MOD[S.last_tick.winner].name} holds the workspace`;
+  } else {
+    status = 'Ready. Step a tick to open the auction.';
+  }
+  $('#status').textContent = status;
+}
+
+const STATUS_WORDS = { ok: 'steady', watch: 'needs watching', critical: 'critical' };
+const OUTCOME_WORDS = { success: 'Ended in success', failure: 'Ended in failure', unresolved: 'Ended unresolved' };
+const outcomeCell = (run) => run.outcome
+  ? `<b>${OUTCOME_WORDS[run.outcome.outcome]}.</b> ${esc(run.outcome.text)}` : 'Left open: the world declared no ending.';
+
+// The briefing matters before the first tick; after that the state of the world does.
+const showBriefing = () => { $('.scenario').open = S.tick === 0 && innerHeight >= 920; };
+
+function renderScenario() {
+  const scenario = S.meta.scenario, world = S.world, on = S.config.world_enabled;
+  $('#scenarioSel').innerHTML = S.meta.scenarios.map((item) =>
+    `<option value="${item.id}"${item.id === scenario.id ? ' selected' : ''}>${esc(item.title)}</option>`).join('');
+  $('#scenarioText').textContent = scenario.text;
+  $('#shockButtons').innerHTML = S.meta.shocks.map((shock) =>
+    `<button type="button" data-shock="${shock.kind}" title="${esc(shock.text)}">${esc(shock.label)}</button>`).join('');
+  $('#worldOn').checked = on;
+  $('#worldModel').innerHTML = modelOptions(S.config.world_model);
+  $('#worldModel').disabled = !on;
+  $('#deadline').textContent = on ? `Ends by tick ${scenario.max_ticks}, sooner if the world says so` : '';
+  $('#gauges').innerHTML = !on ? '' : world.gauges.map((gauge) =>
+    `<li class="gauge ${gauge.status}" title="${esc(gauge.name)}: ${STATUS_WORDS[gauge.status]}"><i class="mark"></i><span>${esc(gauge.name)}</span><b>${esc(gauge.value)}</b></li>`).join('');
+
+  const report = S.feed.filter((entry) => entry.type === 'world' && entry.event).pop();
+  const line = $('#worldEvent');
+  line.className = '';
+  if (!on) {
+    line.textContent = 'The world is off: nothing answers the mind\'s orders, and only the shocks you inject add new facts.';
+  } else if (world.outcome !== 'ongoing') {
+    line.className = 'outcome ' + world.outcome;
+    line.innerHTML = `<b>${OUTCOME_WORDS[world.outcome]} at tick ${S.tick}.</b>${esc(world.outcome_text)}`;
+  } else if (world.error) {
+    line.textContent = `The world model did not answer on tick ${S.tick} (${world.error}), so nothing changed. Pick another world model.`;
+  } else if (report) {
+    line.innerHTML = `<b>Field report, tick ${report.tick}.</b>${esc(report.event)}`;
+  } else {
+    line.textContent = 'No field reports yet. The world answers after each broadcast.';
+  }
+}
+
+function renderShocks() {
+  $('#pending').innerHTML = S.pending_shocks.map((shock) =>
+    `<span class="queued" title="${esc(shock.text)}">${esc(shock.label)} queued for tick ${S.tick + 1}</span>`).join('');
+  const delivered = thinkingTick == null && S.last_tick ? S.last_tick.shocks : [];
+  $('#shockBanner').innerHTML = delivered.map((shock) =>
+    `<p><b>${esc(shock.label)} hit on tick ${S.last_tick.tick}.</b>${esc(shock.text)}</p>`).join('');
+}
+
+function cardBody(id, proposal, mode, tick) {
+  if (!proposal) {
+    return `<div class="onair"></div><p class="placeholder">${mode === 'waiting' ? 'Thinking…' : 'Waiting for the first tick.'}</p>`;
+  }
+  const won = mode === 'result' && tick.winner === id;
+  const tie = won && tick.tied.length > 1 ? `<span class="tie">won a ${tick.tied.length}-way tie</span>` : '';
+  const onair = `<div class="onair${won ? ' on' : ''}"><i></i>BROADCASTING${tie}</div>`;
+  const metrics = `<div class="metrics">
+      <span class="chip" title="Model latency">${fmtMs(proposal.latency_ms)}</span>
+      <span class="chip" title="Estimated cost of this call">${fmtCost(proposal.estimated_cost_usd)}</span>
+      <span>${proposal.input_tokens} in, ${proposal.output_tokens} out</span>
+    </div>`;
+  if (proposal.error) {
+    return `${onair}<p class="placeholder"><strong>Sat out this tick.</strong>${esc(proposal.error)}. Pick another model for this module.</p>`;
+  }
+
+  const policy = mode === 'result' ? tick.policy : S.config.policy;
+  const scale = policy === 'novelty' ? 16 : 10;   // a novelty score can reach 10 × 1.6
+  const scored = mode === 'result' && proposal.score != null;
+  const chips = [];
+  if (scored && (policy === 'habituation' || policy === 'novelty')) {
+    chips.push(`<span class="chip" title="Fatigue going into this tick: +1 per win, ×0.6 per loss">Fatigue ${proposal.fatigue.toFixed(2)}</span>`);
+  }
+  if (scored && policy === 'novelty') {
+    chips.push(`<span class="chip" title="1 minus the highest word overlap with the last 3 broadcasts">Novelty ${proposal.novelty.toFixed(2)}</span>`);
+  }
+  if (scored && policy === 'vickrey') {
+    chips.push(`<span class="chip" title="Attention credits after this tick (earns 2 per tick, capped at ${S.meta.credit_cap})">Wallet ${tick.gate.credits[id]} credits</span>`);
+    if (won) chips.push(`<span class="chip" title="Second-highest bid (${tick.second_bid}) plus one, never more than its own bid">Paid ${tick.paid}</span>`);
+    if (proposal.valid_bid < proposal.bid) chips.push(`<span class="chip" title="The wallet could not cover the full bid">Bid capped at ${proposal.valid_bid}</span>`);
+  }
+
+  return `${onair}
+    <p class="thought">${esc(proposal.thought)}</p>
+    <div class="reason"><span class="pill">${esc(proposal.stance)}</span><span>${esc(proposal.bid_reason)}</span></div>
+    <div class="bars">
+      <div class="bar"><span>Raw bid</span><div class="track"><i style="width:${proposal.bid / scale * 100}%"></i></div><b>${proposal.bid}</b></div>
+      <div class="bar eff"><span>Effective</span><div class="track"><i style="width:${scored ? proposal.score / scale * 100 : 0}%"></i></div><b>${scored ? +proposal.score.toFixed(2) : '–'}</b></div>
+    </div>
+    <div class="chips">${chips.join('')}</div>
+    ${metrics}`;
+}
+
+function renderCard(id) {
+  const el = cardEls[id];
+  const tick = S.last_tick;
+  let proposal = null, mode = 'empty';
+  if (live[id]) { proposal = live[id]; mode = 'pending'; }
+  else if (tick) { proposal = tick.proposals[id]; mode = 'result'; }
+  else if (thinkingTick != null) mode = 'waiting';
+  el.classList.toggle('is-winner', mode === 'result' && tick.winner === id);
+  el.classList.toggle('is-loser', mode === 'result' && tick.winner !== id);
+  el.classList.toggle('is-thinking', thinkingTick != null && !live[id]);
+  $('.card-body', el).innerHTML = cardBody(id, proposal, mode, tick);
+}
+const renderCards = () => IDS.forEach(renderCard);
+
+function shareBar(stats) {
+  if (!stats.ticks) return '<div class="stack-empty">No ticks yet</div>';
+  return IDS.filter((id) => stats.wins[id] > 0).map((id) => {
+    const share = pct(stats.shares[id]);
+    return `<div class="seg" tabindex="0" style="flex:${stats.wins[id]} 1 0;background:${MOD[id].color}"
+      data-tip="${esc(MOD[id].name)}: ${stats.wins[id]} of ${stats.ticks} ticks (${share}%)">${share >= 15 ? share + '%' : ''}</div>`;
+  }).join('');
+}
+
+function renderTelemetry() {
+  const stats = S.telemetry;
+  $('#tickCount').textContent = stats.ticks === 1 ? '1 tick' : stats.ticks + ' ticks';
+  $('#entropyVal').textContent = stats.entropy.toFixed(2);
+  $('#entropyFill').style.width = (stats.entropy / stats.max_entropy * 100) + '%';
+  $('#entropyMeter').setAttribute('aria-valuenow', stats.entropy.toFixed(2));
+  $('#hijack').hidden = !stats.hijack;
+  if (stats.hijack) {
+    $('#hijackWho').textContent = `${MOD[stats.streak.module].name} has won ${stats.streak.length} ticks in a row`;
+  }
+  $('#shareBar').innerHTML = shareBar(stats);
+  $('#shareLegend').innerHTML = IDS.map((id) =>
+    `<li style="--c:${MOD[id].color}"><i></i><b>${esc(MOD[id].name)}</b><span>${winCount(stats.wins[id])}, ${pct(stats.shares[id])}%</span></li>`).join('');
+}
+
+function renderFeed() {
+  const broadcasts = S.feed.filter((entry) => entry.type === 'broadcast').length;
+  $('#feedCount').textContent = broadcasts === 1 ? '1 broadcast' : broadcasts + ' broadcasts';
+  if (!S.feed.length) {
+    $('#feed').innerHTML = '<li class="empty">Nothing has reached the workspace yet. Losing thoughts never appear here.</li>';
+    return;
+  }
+  $('#feed').innerHTML = S.feed.slice().reverse().map((entry) => entry.type === 'world'
+    ? `<li class="world"><div class="feed-meta"><b>${entry.outcome === 'ongoing' ? 'The world' : OUTCOME_WORDS[entry.outcome]}</b><span class="when">tick ${entry.tick}</span></div><p>${esc([entry.event, entry.outcome_text].filter(Boolean).join(' '))}</p></li>`
+    : entry.type === 'shock'
+    ? `<li class="shock"><div class="feed-meta"><b>${esc(entry.label)}</b><span class="when">tick ${entry.tick}</span></div><p>${esc(entry.text)}</p></li>`
+    : `<li class="cast" style="--c:${MOD[entry.module].color}"><div class="feed-meta"><b>${esc(entry.name)}</b><span>${esc(entry.stance)}, bid ${entry.bid}</span><span class="when">tick ${entry.tick}</span></div><p>${esc(entry.thought)}</p></li>`
+  ).join('');
+}
+
+function renderPlan() {
+  const plan = S.plan;
+  let html = '';
+  $('#planWhen').textContent = plan && plan.bullets ? 'from tick ' + plan.tick : '';
+  if (plan && plan.bullets) {
+    html += `<ol>${plan.bullets.map((bullet) => `<li>${esc(bullet)}</li>`).join('')}</ol>
+      <p class="blind"><b>Blind spot check.</b> ${esc(plan.blind_spot || 'None reported.')}</p>
+      <p class="plan-meta">${esc(modelLabel(plan.model))}, ${fmtMs(plan.latency_ms)}, ${fmtCost(plan.estimated_cost_usd)}</p>`;
+  }
+  if (plan && plan.status === 'working') {
+    html += '<p class="plan-meta">Synthesizing a new plan…</p>';
+  } else if (plan && plan.status === 'error') {
+    html += `<p class="plan-error">The synthesizer could not run: ${esc(plan.error)}. Pick another model or try again.</p>`;
+  } else if (plan && plan.status === 'empty') {
+    html += `<p class="empty">${esc(plan.error)}</p>`;
+  } else if (!plan) {
+    html = `<p class="empty">${S.config.synth_enabled
+      ? `A plan appears every ${S.meta.synth_every} ticks, written only from what was broadcast.`
+      : 'The synthesizer is off. Turn it on, or synthesize a plan on demand.'}</p>`;
+  }
+  $('#plan').innerHTML = html;
+}
+
+function buildStatic() {
+  MOD = Object.fromEntries(S.meta.modules.map((module) => [module.id, module]));
+  IDS = S.meta.modules.map((module) => module.id);
+  showBriefing();
+  $('#cards').innerHTML = S.meta.modules.map((module) => `
+    <article class="card" data-module="${module.id}" style="--c:${module.color}">
+      <h2>${esc(module.name)}</h2>
+      <p class="role">${esc(module.role)}</p>
+      <select aria-label="Model for ${esc(module.name)}"></select>
+      <div class="card-body"></div>
+    </article>`).join('');
+  for (const el of document.querySelectorAll('.card')) cardEls[el.dataset.module] = el;
+}
+
+function renderAll() {
+  if (!IDS.length) buildStatic();
+  renderConfig(); renderScenario(); renderControls(); renderShocks(); renderCards(); renderTelemetry(); renderFeed(); renderPlan();
+}
+
+/* ---------- compare runs ---------- */
+
+function lineupCell(lineup) {
+  const refs = IDS.map((id) => lineup[id]);
+  if (refs.every((ref) => ref === refs[0])) return `All five: ${esc(lineupLabel(refs[0]))}`;
+  return `<ul class="lineup">${IDS.map((id) =>
+    `<li><i class="swatch" style="--c:${MOD[id].color}"></i>${esc(MOD[id].name)} <span>${esc(lineupLabel(lineup[id]))}</span></li>`).join('')}</ul>`;
+}
+
+function monologue(feed) {
+  if (!feed.length) return '<span class="empty">No broadcasts.</span>';
+  return `<details><summary>Show ${feed.length} entries</summary><ol class="mono">${feed.map((entry) => entry.type === 'world'
+    ? `<li class="shock"><b>Tick ${entry.tick}, the world.</b> ${esc([entry.event, entry.outcome_text].filter(Boolean).join(' '))}</li>`
+    : entry.type === 'shock'
+    ? `<li class="shock"><b>Tick ${entry.tick}, ${esc(entry.label)}.</b> ${esc(entry.text)}</li>`
+    : `<li style="--c:${MOD[entry.module].color}"><b>Tick ${entry.tick}, ${esc(entry.name)}.</b> ${esc(entry.thought)}</li>`).join('')}</ol></details>`;
+}
+
+async function openCompare() {
+  const { runs } = await api('GET', '/api/runs');
+  const shown = runs.filter((run) => run.telemetry.ticks > 0);
+  const body = $('#compareBody');
+  if (!shown.length) {
+    body.innerHTML = '<p class="empty" style="padding:18px 0">No runs to compare yet. Run some ticks, then choose Reset &amp; archive to keep the run here and start another.</p>';
+  } else {
+    const row = (label, cell) => `<tr><th scope="row">${label}</th>${shown.map((run) => `<td>${cell(run)}</td>`).join('')}</tr>`;
+    body.innerHTML = `<table>
+      <thead><tr><th></th>${shown.map((run) =>
+        `<th scope="col">${runTitle(run)}<small>${run.telemetry.ticks} ticks${run.current ? (run.ended ? ', ended' : ', still live') : ', archived'}</small></th>`).join('')}</tr></thead>
+      <tbody>
+        ${row('Scenario', (run) => esc(run.scenario.title))}
+        ${row('Outcome', outcomeCell)}
+        ${row('Policy', (run) => esc(run.policy_label))}
+        ${row('Model lineup', (run) => lineupCell(run.lineup))}
+        ${row('Entropy', (run) => `<span class="big">${run.telemetry.entropy.toFixed(2)}</span> of ${run.telemetry.max_entropy.toFixed(2)} bits
+            <div class="track big"><i style="width:${run.telemetry.entropy / run.telemetry.max_entropy * 100}%"></i></div>`)}
+        ${row('Max consecutive wins', (run) => {
+          const streak = run.telemetry.max_streak, episodes = run.telemetry.hijack_episodes;
+          return `<span class="big">${streak.length}</span> by ${esc(MOD[streak.module].name)}` +
+            (episodes ? `<span class="tag-critical">${episodes === 1 ? '1 hijack' : episodes + ' hijacks'}</span>` : '');
+        })}
+        ${row('Win share', (run) => `<div class="stack">${shareBar(run.telemetry)}</div>
+            <ul class="wins" style="margin-top:8px">${IDS.map((id) =>
+              `<li><i class="swatch" style="--c:${MOD[id].color}"></i>${esc(MOD[id].name)} <span>${winCount(run.telemetry.wins[id])}, ${pct(run.telemetry.shares[id])}%</span></li>`).join('')}</ul>`)}
+        ${row('Total cost', (run) => `<span class="big">${fmtCost(run.cost.total)}</span>` +
+            (run.cost.synthesizer || run.cost.world ? ` including ${fmtCost(run.cost.synthesizer)} for the synthesizer and ${fmtCost(run.cost.world)} for the world` : ''))}
+        ${row('Average module latency', (run) => fmtMs(run.avg_latency_ms))}
+        ${row('Run report', (run) => {
+          const written = run.debrief && run.debrief.story;
+          return `<button type="button" data-report="${run.run_id}">${written ? 'Read the report' : 'Write the report'}</button>` +
+            (written ? `<p class="plan-meta" style="max-width:38ch">${esc(run.debrief.headline)}</p>` : '');
+        })}
+        ${row('Workspace monologue', (run) => monologue(run.feed))}
+        ${shown.some((run) => !run.current) ? row('', (run) => run.current ? '' : `<button type="button" data-delete="${run.run_id}">Delete this run</button>`) : ''}
+      </tbody></table>`;
+  }
+  $('#compare').showModal();
+}
+
+$('#compareBody').addEventListener('click', (event) => {
+  const button = event.target.closest('button');
+  if (!button) return;
+  if (button.dataset.report) return openDebrief(+button.dataset.report).catch(report);
+  if (!button.dataset.delete) return;
+  if (!button.classList.contains('danger')) {   // first click arms the button, second deletes
+    button.classList.add('danger');
+    button.textContent = 'Delete for good';
+    return;
+  }
+  api('DELETE', '/api/runs/' + button.dataset.delete).then(openCompare).catch(report);
+});
+
+/* ---------- run report ---------- */
+
+let debriefRun = null;   // the run shown in the report dialog
+const runTitle = (run) => run.current ? 'Current run' : 'Run ' + run.run_id;
+const streakText = (stats) => stats.max_streak.length > 1 ? `${MOD[stats.max_streak.module].name}, ${stats.max_streak.length} in a row` : 'no module won twice running';
+const tickRange = (text) => { const range = String(text).replace(/^ticks?\s*/i, ''); return (/\d\D+\d/.test(range) ? 'Ticks ' : 'Tick ') + range; };
+
+function castMeta(tick, id) {
+  const proposal = tick.proposals[id];
+  const parts = [proposal.stance, 'bid ' + proposal.bid];
+  if ((tick.policy === 'habituation' || tick.policy === 'novelty') && proposal.score != null) parts.push('score ' + (+proposal.score.toFixed(2)));
+  if (id === tick.winner && tick.paid != null) parts.push('paid ' + tick.paid);
+  if (id === tick.winner && tick.tied.length > 1) parts.push(`won a ${tick.tied.length}-way tie`);
+  return parts.join(', ');
+}
+
+function silentModules(tick) {   // error text -> names of the modules that gave no proposal
+  const groups = {};
+  for (const id of IDS) {
+    const error = tick.proposals[id].error;
+    if (error) (groups[error] = groups[error] || []).push(MOD[id].name);
+  }
+  return Object.entries(groups);
+}
+
+function worldLine(tick) {   // what the world answered on a tick, if it did
+  const world = tick.world;
+  if (!world) return '';
+  if (world.error) return `No answer this tick (${world.error}); nothing changed.`;
+  return [world.event, world.outcome !== 'ongoing' ? OUTCOME_WORDS[world.outcome] + '. ' + world.outcome_text : ''].filter(Boolean).join(' ');
+}
+
+function transcriptHtml(run) {
+  return run.transcript.map((tick) => {
+    const lost = IDS.filter((id) => id !== tick.winner && !tick.proposals[id].error);
+    return `<li><span class="when">Tick ${tick.tick}</span><div>
+      ${tick.shocks.map((shock) => `<p class="t-shock"><b>${esc(shock.label)}.</b> ${esc(shock.text)}</p>`).join('')}
+      <div class="t-won" style="--c:${MOD[tick.winner].color}">
+        <div class="t-meta"><b>${esc(MOD[tick.winner].name)} broadcast</b>${esc(castMeta(tick, tick.winner))}</div>
+        <p>${esc(tick.proposals[tick.winner].thought)}</p>
+      </div>
+      ${lost.length ? `<ul class="t-lost">${lost.map((id) =>
+        `<li><i class="swatch" style="--c:${MOD[id].color}"></i><b>${esc(MOD[id].name)}</b> (${esc(castMeta(tick, id))}) ${esc(tick.proposals[id].thought)}</li>`).join('')}</ul>` : ''}
+      ${silentModules(tick).map(([error, names]) => `<p class="t-out">No proposal from ${esc(names.join(', '))}: ${esc(error)}.</p>`).join('')}
+      ${worldLine(tick) ? `<p class="t-world"><b>The world.</b> ${esc(worldLine(tick))}</p>` : ''}
+    </div></li>`;
+  }).join('');
+}
+
+function renderDebrief() {
+  const run = debriefRun, written = run.debrief, stats = run.telemetry;
+  const has = !!(written && written.story);
+  const working = run.debriefing || (written && written.status === 'working');
+  const never = IDS.filter((id) => !stats.wins[id]).map((id) => MOD[id].name);
+  $('#debriefTitle').textContent = run.current ? 'Report on the current run' : 'Report on run ' + run.run_id;
+  const facts = [
+    ['Scenario', run.scenario.title],
+    ['Outcome', run.outcome ? OUTCOME_WORDS[run.outcome.outcome].replace('Ended in ', '').replace('Ended ', '') : 'left open'],
+    ['Policy', run.policy_label], ['Ticks', stats.ticks],
+    ['Entropy', `${stats.entropy.toFixed(2)} of ${stats.max_entropy.toFixed(2)} bits`],
+    ['Longest streak', streakText(stats)],
+    ['Never won', never.join(', ') || 'no one'],
+    ['Cost', fmtCost(run.cost.total)],
+  ];
+
+  let analysis = '';
+  if (has) {
+    analysis += `<p class="headline">${esc(written.headline)}</p>
+      <ol class="story">${written.story.map((part) =>
+        `<li><span class="when">${esc(tickRange(part.ticks))}</span><div><b>${esc(part.title)}</b><p>${esc(part.text)}</p></div></li>`).join('')}</ol>`;
+    if (written.asides.length) {
+      analysis += `<h3>What this implies</h3><ul class="asides">${written.asides.map((aside) =>
+        `<li><b>${esc(aside.title)}</b><p>${esc(aside.text)}</p></li>`).join('')}</ul>`;
+    }
+  }
+  let note = '', action = '';
+  if (working) {
+    note = has ? 'The analyst is rewriting the report…' : 'The analyst is reading the full record. This takes about half a minute…';
+  } else if (written && written.status === 'error') {
+    note = `<span class="plan-error">The analyst could not write the report: ${esc(written.error)}. Pick another model under Executive action plan, then try again.</span>`;
+    action = 'Try again';
+  } else if (has) {
+    const stale = written.ticks < stats.ticks;
+    note = `Written by ${esc(modelLabel(written.model))} from the record of ticks 1 to ${written.ticks}, in ${fmtMs(written.latency_ms)} for ${fmtCost(written.estimated_cost_usd)}.` +
+      (stale ? ` The run has since reached tick ${stats.ticks}.` : '');
+    action = stale ? 'Update the report' : 'Rewrite it';
+  } else {
+    action = 'Write the report';
+  }
+  analysis += `<div class="report-actions">${action ? `<button type="button" id="debriefWrite">${action}</button>` : ''}<p class="plan-meta">${note}</p></div>`;
+
+  $('#debriefBody').innerHTML = `
+    <ul class="facts">${facts.map(([label, value]) => `<li>${label} <b>${esc(value)}</b></li>`).join('')}</ul>
+    ${analysis}
+    <h3>Transcript</h3>
+    <p class="lede">The thought that won each tick comes first. The ones under it lost the auction and stayed private: no module ever saw them. The world answers only the winner.</p>
+    <ol class="script">${transcriptHtml(run)}</ol>`;
+}
+
+function requestDebrief() {
+  debriefRun.debriefing = true;
+  renderDebrief();
+  // The result arrives over the event stream; 409 means one is already being written.
+  api('POST', '/api/debrief', { run_id: debriefRun.run_id }).catch((error) => { if (error.status !== 409) report(error); });
+}
+
+async function openDebrief(runId) {
+  const { runs } = await api('GET', '/api/runs');
+  const run = runs.find((entry) => runId == null ? entry.current : entry.run_id === runId);
+  if (!run || !run.telemetry.ticks) return toast('Nothing to report yet. Run a tick first.');
+  debriefRun = run;
+  renderDebrief();
+  if (!$('#debrief').open) $('#debrief').showModal();
+  if (!(run.debrief && run.debrief.story) && !run.debriefing) requestDebrief();
+}
+
+function debriefMarkdown(run) {
+  const stats = run.telemetry, written = run.debrief;
+  const lines = [`# Attention Auction: ${run.current ? 'current run' : 'run ' + run.run_id}`, '',
+    `Scenario: ${run.scenario.title}`, '',
+    `- Outcome: ${run.outcome ? OUTCOME_WORDS[run.outcome.outcome] + '. ' + run.outcome.text : 'left open'}`,
+    `- Policy: ${run.policy_label}`,
+    `- Ticks: ${stats.ticks}`,
+    `- Shannon entropy: ${stats.entropy.toFixed(2)} of ${stats.max_entropy.toFixed(2)} bits`,
+    `- Wins: ${IDS.map((id) => `${MOD[id].name} ${stats.wins[id]}`).join(', ')}`,
+    `- Longest streak: ${streakText(stats)}`,
+    `- Models: ${IDS.map((id) => `${MOD[id].name} on ${lineupLabel(run.lineup[id])}`).join(', ')}`,
+    `- Cost: ${fmtCost(run.cost.total)}`, ''];
+  if (written && written.story) {
+    lines.push('## What happened', '', written.headline, '');
+    for (const part of written.story) lines.push(`### ${tickRange(part.ticks)}: ${part.title}`, '', part.text, '');
+    if (written.asides.length) lines.push('## What this implies', '');
+    for (const aside of written.asides) lines.push(`**${aside.title}.** ${aside.text}`, '');
+    lines.push(`_Written by ${modelLabel(written.model)} from the record of ticks 1 to ${written.ticks}._`, '');
+  }
+  lines.push('## Transcript', '', 'The broadcast thought leads each tick. The bulleted thoughts lost the auction and stayed private.', '');
+  for (const tick of run.transcript) {
+    lines.push(`### Tick ${tick.tick}`, '');
+    for (const shock of tick.shocks) lines.push(`> **${shock.label}.** ${shock.text}`, '');
+    lines.push(`**${MOD[tick.winner].name} broadcast** (${castMeta(tick, tick.winner)}): ${tick.proposals[tick.winner].thought}`, '');
+    for (const id of IDS) {
+      if (id !== tick.winner && !tick.proposals[id].error) lines.push(`- ${MOD[id].name} (${castMeta(tick, id)}): ${tick.proposals[id].thought}`);
+    }
+    for (const [error, names] of silentModules(tick)) lines.push(`- No proposal from ${names.join(', ')}: ${error}.`);
+    if (worldLine(tick)) lines.push('', `*The world:* ${worldLine(tick)}`);
+    lines.push('');
+  }
+  return lines.join('\n');
+}
+
+$('#debriefBtn').addEventListener('click', () => openDebrief(null).catch(report));
+$('#closeDebrief').addEventListener('click', () => $('#debrief').close());
+$('#debriefBody').addEventListener('click', (event) => { if (event.target.id === 'debriefWrite') requestDebrief(); });
+$('#debriefDownload').addEventListener('click', () => {
+  const url = URL.createObjectURL(new Blob([debriefMarkdown(debriefRun)], { type: 'text/markdown' }));
+  Object.assign(document.createElement('a'), { href: url, download: `attention-auction-run-${debriefRun.run_id}-report.md` }).click();
+  URL.revokeObjectURL(url);
+});
+
+/* ---------- actions ---------- */
+
+const configure = (body) => api('POST', '/api/config', body).catch(report);
+
+$('#presets').addEventListener('click', (event) => {
+  const button = event.target.closest('button');
+  if (!button) return;
+  const preset = presets()[button.dataset.preset];
+  if (!preset.enabled) return toast(preset.why);
+  configure(preset.body);
+});
+$('#globalModel').addEventListener('change', (event) => configure({ global_model: event.target.value }));
+$('#policy').addEventListener('change', (event) => configure({ policy: event.target.value }));
+$('#cards').addEventListener('change', (event) => {
+  const card = event.target.closest('.card');
+  if (card) configure({ models: { [card.dataset.module]: event.target.value } });
+});
+$('#scenarioSel').addEventListener('change', (event) => configure({ scenario: event.target.value }));
+$('#worldOn').addEventListener('change', (event) => configure({ world_enabled: event.target.checked }));
+$('#worldModel').addEventListener('change', (event) => configure({ world_model: event.target.value }));
+$('#synthModel').addEventListener('change', (event) => configure({ synth_model: event.target.value }));
+$('#synthOn').addEventListener('change', (event) => configure({ synth_enabled: event.target.checked }));
+$('#synthFeedback').addEventListener('change', (event) => configure({ synth_feedback: event.target.checked }));
+$('#synthNow').addEventListener('click', () => api('POST', '/api/synthesize').catch(report));
+
+$('#customForm').addEventListener('submit', (event) => {
+  event.preventDefault();
+  const typed = $('#customModel').value.trim().replace(/^openrouter:/, '');
+  if (!/^[\w.-]+\/[\w.:-]+$/.test(typed)) return toast('Type the OpenRouter id as vendor/model-id, for example mistralai/mistral-small.', 'error');
+  const ref = 'openrouter:' + typed;
+  if (!customModels.includes(ref) && !catalog.openrouter.models.some((model) => model.id === ref)) {
+    customModels.push(ref);
+    localStorage.setItem('gwt.customModels', JSON.stringify(customModels));
+  }
+  $('#customModel').value = '';
+  renderConfig();
+  toast(`${typed} added to every model menu.`);
+});
+
+$('#stepBtn').addEventListener('click', () => {
+  // Failures and stops are reported through the event stream.
+  api('POST', '/api/step').catch((error) => { if (![409, 502].includes(error.status)) report(error); });
+});
+$('#autoBtn').addEventListener('click', () => {
+  if (S.busy) return api('POST', '/api/stop').catch(report);
+  api('POST', '/api/autorun', { ticks: AUTORUN_TICKS, auto_shocks: $('#autoShocks').checked, pause_ms: AUTORUN_PAUSE_MS }).catch(report);
+});
+$('#endBtn').addEventListener('click', () => api('POST', '/api/end').catch(report));   // the report opens on the run_ended event
+$('#resetBtn').addEventListener('click', () => api('POST', '/api/reset')
+  .then((result) => toast(result.archived ? `New run started. Run ${result.archived_run_id} and its report are under Compare runs.` : 'New run started.'))
+  .catch(report));
+$('#compareBtn').addEventListener('click', () => openCompare().catch(report));
+$('#closeCompare').addEventListener('click', () => $('#compare').close());
+
+// Full screen: hides the browser's own bars so the dashboard gets the whole display.
+const FULL_ICONS = { enter: 'M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4', exit: 'M6 2v4H2M14 6h-4V2M10 14v-4h4M2 10h4v4' };
+const fullScreenOn = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+function renderFullBtn() {
+  const on = fullScreenOn();
+  $('#fullBtn').title = on ? 'Leave full screen (Esc also works)' : 'Fill the whole display with the dashboard';
+  $('#fullBtn').setAttribute('aria-pressed', on);
+  $('#fullBtn').classList.toggle('is-active', on);
+  $('#fullIcon').setAttribute('d', fullScreenOn() ? FULL_ICONS.exit : FULL_ICONS.enter);
+}
+$('#fullBtn').hidden = !(document.fullscreenEnabled || document.webkitFullscreenEnabled);
+$('#fullBtn').addEventListener('click', () => {
+  const root = document.documentElement;
+  const change = fullScreenOn()
+    ? (document.exitFullscreen || document.webkitExitFullscreen).call(document)
+    : (root.requestFullscreen || root.webkitRequestFullscreen).call(root);
+  Promise.resolve(change).catch(() => toast('This browser did not allow full screen.', 'error'));
+});
+for (const name of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(name, renderFullBtn);
+
+$('#shockButtons').addEventListener('click', (event) => {
+  const button = event.target.closest('button');
+  if (button) api('POST', '/api/shock', { kind: button.dataset.shock }).catch(report);
+});
+$('#shockForm').addEventListener('submit', (event) => {
+  event.preventDefault();
+  const text = $('#shockText').value.trim();
+  if (!text) return;
+  api('POST', '/api/shock', { text }).then(() => { $('#shockText').value = ''; }).catch(report);
+});
+
+/* ---------- live stream ---------- */
+
+function connect() {
+  const stream = new EventSource('/api/stream');
+  const on = (name, handler) => stream.addEventListener(name, (event) => handler(JSON.parse(event.data)));
+
+  on('hello', (state) => { S = state; live = {}; thinkingTick = null; renderAll(); });
+  on('reset', (state) => { S = state; live = {}; thinkingTick = null; showBriefing(); renderAll(); });
+  on('config', (config) => { S.config = config; renderConfig(); renderScenario(); renderPlan(); });
+  on('status', (status) => {
+    S.busy = status.busy; S.autorun = status.autorun; S.phase = status.phase; S.phaseWinner = status.winner;
+    if (status.phase === 'thinking') {
+      thinkingTick = status.tick; live = {};
+      renderCards();
+    } else if (thinkingTick != null && !['reading', 'world'].includes(status.phase)) {
+      thinkingTick = null; live = {};   // the tick was stopped or failed
+      renderCards();
+    }
+    renderControls(); renderShocks();
+  });
+  on('proposal', (data) => {
+    if (data.tick !== thinkingTick) return;
+    live[data.module] = data.proposal;
+    renderCard(data.module); renderControls();
+  });
+  on('tick', (tick) => {
+    S.last_tick = tick; S.tick = tick.tick; S.telemetry = tick.telemetry; S.gate = tick.gate; S.cost = tick.cost;
+    S.pending_shocks = tick.pending_shocks; S.feed.push(...tick.feed_entries);
+    if (tick.world) S.world = tick.world;
+    if (tick.tick === 1) showBriefing();
+    thinkingTick = null; live = {};
+    renderCards(); renderControls(); renderShocks(); renderTelemetry(); renderFeed(); renderScenario();
+  });
+  on('shock', (data) => { S.pending_shocks = data.pending_shocks; renderShocks(); });
+  on('plan', (plan) => {
+    if (plan.cost) { S.cost = plan.cost; renderControls(); }
+    S.plan = plan; renderPlan();
+  });
+  on('run_ended', (data) => {
+    if (data.run_id !== S.run_id) return;
+    S.ended = true; renderControls();
+    openDebrief(data.run_id).catch(report);
+  });
+  on('debrief', (data) => {
+    const written = data.debrief;
+    if (data.run_id === S.run_id) {
+      S.debrief = written;
+      if (data.cost) { S.cost = data.cost; renderControls(); }
+    }
+    if ($('#debrief').open && debriefRun && debriefRun.run_id === data.run_id) {
+      debriefRun.debrief = written; debriefRun.debriefing = written.status === 'working';
+      if (data.cost) debriefRun.cost = data.cost;
+      renderDebrief();
+    } else if (written.status === 'ok') {
+      toast(data.run_id === S.run_id ? 'The run report is ready. Open it from the Global workspace panel.'
+        : `The report on run ${data.run_id} is ready. Open it from Compare runs.`);
+    }
+  });
+  // Not named 'error': EventSource reserves that for connection failures.
+  on('engine_error', (data) => toast(data.message, 'error'));
+}
+
+async function refreshCatalog() {
+  catalog = await api('GET', '/api/models');
+  if (S) { renderConfig(); renderScenario(); }
+}
+
+(async function boot() {
+  try {
+    await refreshCatalog();
+    S = await api('GET', '/api/state');
+    renderAll();
+    connect();
+    window.addEventListener('focus', () => refreshCatalog().catch(() => {}));
+  } catch (error) {
+    report(error);
+  }
+})();
+</script>
+</body>
+</html>
