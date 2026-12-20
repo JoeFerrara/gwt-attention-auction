@@ -540,7 +540,7 @@ function presets() {
       hint: `Claude Sonnet 5.5 on the Skeptic, ${local ? modelLabel(local) + ' (local)' : 'Claude Haiku 5.5'} on the other four.`,
       body: { global_model: local || 'anthropic:claude-haiku-5-5', models: { skeptic: 'anthropic:claude-sonnet-5-5' } } },
     { label: 'Flagship Mix', enabled: catalog.openrouter.has_key,
-      why: 'Set OPENROUTER_API_KEY_HACKATHON to use the flagship models on OpenRouter.',
+      why: 'Set OPENROUTER_API_KEY to use the flagship models on OpenRouter.',
       hint: `Claude Opus 5.5 on the Skeptic and Claude Fable 5.2 on the Explorer, both billed to the OpenRouter key; ${claude ? 'Claude Haiku 5.5' : 'Llama 3.3 70B'} on the other three. About $0.04 a tick.`,
       body: { global_model: claude ? 'anthropic:claude-haiku-5-5' : 'openrouter:meta-llama/llama-3.3-70b-instruct',
               models: { skeptic: 'openrouter:anthropic/claude-opus-5.5', explorer: 'openrouter:anthropic/claude-fable-5.2' } } },

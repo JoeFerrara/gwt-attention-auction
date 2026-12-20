@@ -38,7 +38,7 @@ Then open http://127.0.0.1:8000.
 Set at least one of these in the environment or in a `.env` file:
 
 - `ANTHROPIC_API_KEY`
-- `OPENROUTER_API_KEY_HACKATHON` or `OPENROUTER_API_KEY`
+- `OPENROUTER_API_KEY`
 - `OLLAMA_BASE_URL` for local models (default `http://localhost:11434`)
 
 ## Batch studies

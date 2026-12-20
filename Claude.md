@@ -8,9 +8,9 @@
 ## Environment & Tooling
 - Python 3.12+ managed with `uv` (`uv venv`, `uv add`, `uv run`).
 - Dependencies: `fastapi`, `uvicorn[standard]`, `anthropic`, `openai`, `httpx`, `pydantic`, `python-dotenv`.
-- API keys are loaded from `.env` or shell environment: `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY_HACKATHON` (preferred) or `OPENROUTER_API_KEY`, optional `OLLAMA_BASE_URL` (default `http://localhost:11434`).
-- If a key is not in the environment, `providers.py` reads it from the macOS Keychain: services `ANTHROPIC_API_KEY` and `OPENROUTER_API_KEY_HACKATHON` only. No other Keychain entry is read.
-- **Hackathon key cap.** Spending on the hackathon OpenRouter key is capped at $100, below the limit OpenRouter enforces on it. `providers.openrouter_key()` asks OpenRouter for that key's usage at most once a minute and, from $99 on, returns no key: OpenRouter models then report themselves unavailable and their modules sit out. Never raise or remove the cap without the user saying so. No other key is wired in for OpenRouter; add one only if the user says more budget is needed. `GET /api/models` reports where each key came from (`key_source`), never the key.
+- API keys are loaded from `.env` or shell environment: `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, optional `OLLAMA_BASE_URL` (default `http://localhost:11434`).
+- If a key is not in the environment, `providers.py` reads it from the macOS Keychain: services `ANTHROPIC_API_KEY` and `OPENROUTER_API_KEY` only. No other Keychain entry is read.
+- `GET /api/models` reports where each key came from (`key_source`), never the key. Spending in batch studies is limited by each study's `max_cost_per_run` and `max_total_cost`.
 - Tests: `uv run pytest -q` (`test_gate.py`: gate policies, telemetry, JSON fallbacks, cognitive isolation; model calls are stubbed).
 - Frontend: single vanilla `static/index.html` with inline CSS and JS (no React build step, no external CDN requirements).
 
@@ -35,7 +35,7 @@
   - Sonnet 5.5, Opus 5.5 and Fable 5.2 calls go through `client.beta.messages.create(betas=["server-side-fallback-2026-07-01"], fallbacks="default", ...)` so a safety-classifier decline is re-run server-side instead of failing the module. Haiku 5.5 has no server-side fallback: do not send `fallbacks` to it. Check `stop_reason == "refusal"` before reading content.
   - If `stop_reason == "max_tokens"` leaves unparseable JSON, `providers.complete` retries once at 4096 tokens.
 - **OpenRouter & Ollama (`AsyncOpenAI`):**
-  - OpenRouter base URL: `https://openrouter.ai/api/v1` with `OPENROUTER_API_KEY_HACKATHON` (or `OPENROUTER_API_KEY`).
+  - OpenRouter base URL: `https://openrouter.ai/api/v1` with `OPENROUTER_API_KEY`.
   - Ollama base URL: `{OLLAMA_BASE_URL}/v1` with dummy key `"ollama"`.
   - Request `response_format={"type": "json_object"}` and always wrap parsing in a fallback regex JSON extractor + `bid` clamp to `[1, 10]` so a noisy local model never crashes a tick. The extractor repairs structure (fences, chatter, a nested object, truncated JSON with readable fields); a reply with no `thought` field at all is not a proposal: the module gets `error: "Unparseable JSON response"` and sits out the tick.
   - Discover local Ollama models dynamically via `GET {OLLAMA_BASE_URL}/api/tags` with a strict 1.0-second timeout; return an empty list silently if Ollama is offline.

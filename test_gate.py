@@ -25,10 +25,7 @@ IDS = ("sentinel", "pragmatist", "skeptic", "empath", "explorer")
 @pytest.fixture(autouse=True)
 def quiet_world(monkeypatch):
     """By default the world model answers every broadcast with 'nothing changed'.
-    Tests that care replace it with stub_world. The OpenRouter spend check
-    is stubbed too, so no test ever reaches the network."""
-    monkeypatch.setattr(providers, "_fetch_openrouter_usage", lambda key: 0.0)
-    monkeypatch.setitem(providers._hackathon_spend, "usage", None)
+    Tests that care replace it with stub_world."""
     return stub_world(monkeypatch, lambda tick, user: {})
 
 
@@ -964,41 +961,24 @@ def test_the_estimate_prices_every_seat_and_the_world_to_the_last_tick(tmp_path)
     assert "$1.40" in text and "measured on 1 run" in text  # 0.10 a tick x 14 ticks
 
 
-# ----------------------------------------------------- the hackathon key's cap
+# ------------------------------------------------------- the OpenRouter key
 
-def test_openrouter_stops_once_the_hackathon_key_has_spent_100(monkeypatch):
-    spent, checks = {"usage": 2.08}, []
-    monkeypatch.setattr(providers, "_hackathon_key", lambda: ("hack-key", "Keychain OPENROUTER_API_KEY_HACKATHON"))
-    monkeypatch.setattr(providers, "_fetch_openrouter_usage", lambda key: checks.append(key) or spent["usage"])
-    recheck = lambda: monkeypatch.setitem(providers._hackathon_spend, "checked", -1e9)  # noqa: E731
+def test_openrouter_uses_only_the_key_named_openrouter_api_key(monkeypatch):
+    asked = []
+    monkeypatch.setattr(providers, "_keychain", lambda service: asked.append(service) or "")
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.setenv("OPENROUTER_API_KEY_HACKATHON", "not-this-one")
+    providers.openrouter_key.cache_clear()
+    assert providers.openrouter_key() == ("", "") and asked == ["OPENROUTER_API_KEY"]
+    assert providers.unavailable_reason("openrouter:any/model") == "OPENROUTER_API_KEY is not set"
+    proposal = asyncio.run(providers.propose("openrouter:any/model", "system", "user"))
+    assert proposal["error"] == "OPENROUTER_API_KEY is not set" and proposal["estimated_cost_usd"] == 0.0
 
-    assert providers.openrouter_key() == ("hack-key", "Keychain OPENROUTER_API_KEY_HACKATHON")
-    assert providers._openai_client("openrouter").api_key == "hack-key"
-    spent["usage"] = 150.0
-    assert providers.openrouter_key()[0] == "hack-key" and checks == ["hack-key"]  # checked once a minute, not per call
-    recheck()
-    spent["usage"] = 98.5
-    assert providers.openrouter_key()[0] == "hack-key" and providers.unavailable_reason("openrouter:any/model") is None
-    recheck()
-    spent["usage"] = 99.2  # inside the last dollar: stop before calls in flight pass $100
-    assert providers.openrouter_key() == ("", "")
-    assert "spent its $100 budget" in providers.unavailable_reason("openrouter:any/model")
-    recheck()
-    spent["usage"] = None  # a failed check keeps the last figure
-    assert providers.openrouter_key() == ("", "")
-
-
-def test_a_capped_key_makes_the_module_sit_out_without_a_call(monkeypatch):
-    monkeypatch.setattr(providers, "_hackathon_key", lambda: ("hack-key", "Keychain OPENROUTER_API_KEY_HACKATHON"))
-    monkeypatch.setattr(providers, "_fetch_openrouter_usage", lambda key: 100.0)
-    proposal = asyncio.run(providers.propose("openrouter:openai/gpt-6.3-astra", "system", "user"))
-    assert "spent its $100 budget" in proposal["error"] and proposal["estimated_cost_usd"] == 0.0
-
-
-def test_the_cap_applies_only_to_the_hackathon_key(monkeypatch):
-    monkeypatch.setattr(providers, "_fetch_openrouter_usage", lambda key: 500.0)
-    monkeypatch.setattr(providers, "_hackathon_key", lambda: ("other-key", "env OPENROUTER_API_KEY"))
-    assert providers.openrouter_key() == ("other-key", "env OPENROUTER_API_KEY")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "own-key")
+    providers.openrouter_key.cache_clear()
+    assert providers.openrouter_key() == ("own-key", "env OPENROUTER_API_KEY")
+    assert providers._openai_client("openrouter").api_key == "own-key"
+    providers.openrouter_key.cache_clear()
 
 
 def test_shock_capture_tells_a_captured_shock_from_a_blind_and_an_unnoticed_one():
