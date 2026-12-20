@@ -185,8 +185,8 @@ def _resolve_key(env_names: tuple[str, ...], keychain_service: str) -> tuple[str
     return (key, f"Keychain {keychain_service}") if key else ("", "")
 
 
-# The hackathon key was lent with a $100 budget, well under the $250 limit
-# OpenRouter enforces on it. Once its usage reaches the cap, OpenRouter models
+# Spending on the hackathon key is capped at $100, below the limit OpenRouter
+# enforces on it. Once its usage reaches the cap, OpenRouter models
 # stop being available. The stop comes a dollar early so calls in flight
 # between two checks cannot carry the key past $100.
 HACKATHON_SPEND_CAP = 100.0
