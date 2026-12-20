@@ -3,13 +3,14 @@
     uv run python batch.py studies/models_by_seat.json --estimate   # count the runs and the cost; calls nothing
     uv run python batch.py studies/models_by_seat.json              # play the study, or pick it up where it stopped
     uv run python batch.py studies/models_by_seat.json --summary    # tabulate what is on disk
+    uv run python batch.py --findings docs/data.js                  # the figures and one run for the write-up page
 
 A study file names the scenarios, the gate policy, the world model and a
 design that says which model sits in which seat. Every run is one fresh mind
 played until the world ends it. Results go to data/studies/<name>/:
 runs.jsonl (one line per run), runs.csv (the same, flat) and transcripts/
-(every proposal of every run, for judging later). Each run is also scored
-for shock capture: whether the winning thought took up each shock. Finished runs are never
+(every proposal of every run, for judging later). Each run also gets a rough
+wording check of whether the winning thought took up each shock. Finished runs are never
 replayed, so a study can be stopped and started again.
 """
 
@@ -43,7 +44,8 @@ DEFAULTS = {
 }
 SETTLED = ("finished", "over_budget")  # a run with any other status is played again
 TICK_ATTEMPTS = 3  # tries at a tick on which no module could answer
-SHOCK_WORDS = 2  # words new to the run that a thought must take from a shock to count as noticing it
+FINDINGS_REPLAY = ("models-by-seat-naive", "hikers/gpt-6.3-astra@sentinel/1")  # the run the write-up replays
+SHOCK_WORDS = 2  # words new to the run that a losing thought must take from a shock to count as noticing it
 
 # Tokens per call, measured on live runs, used only by --estimate.
 EST_MODULE_TOKENS = (2400, 350)  # one proposal: input, output (hidden reasoning included)
@@ -173,15 +175,19 @@ def _words(text: str) -> set[str]:
 
 
 def shock_capture(record: dict, seat: str | None = None) -> dict:
-    """Whether each shock of a run reached the workspace, read from its transcript.
+    """A rough check, from the transcript, of whether each shock reached the workspace.
 
-    A thought notices a shock if it uses at least SHOCK_WORDS words of the
-    shock's text that nobody had used before it landed: not the briefing, the
-    gauges, an earlier thought (losing ones included) or a field report. A
-    shock is captured if the winning thought noticed it, blind if only losing
-    thoughts did, and unnoticed if none did. Wording is a proxy: on the 160
-    hikers runs of 2026-12-19, 0.6% of thoughts passed the test on the tick
-    before a shock, and 62% on the tick it landed."""
+    The test is wording. A shock's new words are those nobody had used before
+    it landed: not the briefing, the gauges, an earlier thought (losing ones
+    included) or a field report. A shock is captured if the winning thought
+    uses any of them, blind if it uses none while a losing thought uses at
+    least SHOCK_WORDS, and unnoticed otherwise.
+
+    Read `blind` as an upper bound and not as a finding. A winner can act on a
+    shock in words that were already in use ("sweep the summit ridge"), and
+    then it is counted blind when it was not: of 14 blind cases read by hand
+    on 2026-12-19, about 3 were truly blind. A sound measure needs a judge
+    that reads the shock and the winning thought."""
     scenario = prompts.SCENARIOS.get((record.get("scenario") or {}).get("id"), {})
     said = _words(scenario.get("briefing", ""))
     for gauge in scenario.get("gauges", []):
@@ -194,7 +200,7 @@ def shock_capture(record: dict, seat: str | None = None) -> dict:
             new = _words(shock["text"]) - said
             noticed = [m for m, words in thoughts.items() if len(words & new) >= SHOCK_WORDS]
             events.append({"tick": tick["tick"], "kind": shock.get("kind"), "noticed": noticed,
-                           "captured": tick["winner"] in noticed})
+                           "captured": bool(thoughts[tick["winner"]] & new)})
         for words in thoughts.values():
             said |= words
         world = tick.get("world") or {}
@@ -392,9 +398,141 @@ def describe_estimate(spec: dict, rows: dict[str, dict]) -> str:
             "Runs the world ends sooner cost less.")
 
 
+# ----------------------------------------------------------------- findings
+
+def _model_name(ref: str) -> str:
+    provider, model = providers.parse_ref(ref)
+    catalog = {"anthropic": providers.ANTHROPIC_MODELS, "openrouter": providers.OPENROUTER_MODELS}.get(provider, {})
+    return catalog[model][0] if model in catalog else model
+
+
+def _transcript(out: Path, key: str) -> dict | None:
+    path = out / "transcripts" / (key.replace("/", "__") + ".json")
+    return json.loads(path.read_text()) if path.exists() else None
+
+
+def replay_of(record: dict, row: dict) -> dict:
+    """One run cut down to what a reader steps through: every thought and bid,
+    who won, which shocks landed and who noticed them, and the world's answer.
+    Money, tokens and timings stay out."""
+    noticed = {event["tick"]: event["noticed"] for event in row["shocks"]["events"]}
+    return {
+        "key": row["key"], "study": row["study"], "policy": row["policy"],
+        "policy_label": POLICIES[row["policy"]]["label"],
+        "model": _model_name(row["lineup"][row["seat"]]) if row["seat"] else None, "seat": row["seat"],
+        "lineup": {m: _model_name(ref) for m, ref in row["lineup"].items()},
+        "scenario": {key: record["scenario"][key] for key in ("title", "briefing")},
+        "modules": [{key: prompts.MODULES[m][key] for key in ("id", "name", "role", "color")} for m in MODULE_IDS],
+        "outcome": row["outcome"], "outcome_text": row["outcome_text"],
+        "ticks": [
+            {"tick": tick["tick"], "winner": tick["winner"], "tied": tick["tied"],
+             "shocks": [{"text": shock["text"], "noticed": noticed.get(tick["tick"], [])} for shock in tick["shocks"]],
+             "proposals": {m: {key: p[key] for key in ("thought", "bid", "stance")}
+                           for m, p in tick["proposals"].items() if not p["error"]},
+             "event": (tick.get("world") or {}).get("event", "")}
+            for tick in record["transcript"]
+        ],
+    }
+
+
+def findings(studies: list[tuple[dict, Path]], replay: tuple[str, str] = FINDINGS_REPLAY) -> dict:
+    """The figures the write-up page shows, counted from the finished runs of
+    seat-swap studies, plus one run to replay. Nothing in it is typed by hand."""
+    totals = dict.fromkeys(("runs", "ticks", "proposals", "shocks"), 0)
+    bids: dict[str, dict[int, int]] = {}  # model name -> bid -> how often
+    models: dict[str, dict] = {}
+    gates: dict[str, dict] = {}
+    replayed = None
+
+    for spec, out in studies:
+        if spec["design"]["type"] != "seat_swap":
+            continue
+        baseline = spec["design"]["baseline"]
+        for key, row in in_plan(spec, load_rows(out)).items():
+            record = _transcript(out, key)
+            if row["status"] != "finished" or not record:
+                continue
+            if (spec["name"], key) == tuple(replay):
+                replayed = replay_of(record, row)
+            ticks, shocks, found = record["transcript"], row["shocks"], row["outcome"] == "success"
+            ref = row["lineup"][row["seat"]]
+            model = models.setdefault(row["model"], {
+                "name": _model_name(ref), "control": ref == baseline, "runs": 0, "found": 0, "ticks": 0,
+                "seat_wins": 0, "seat_bids": []})
+            gate = gates.setdefault(row["policy"], {
+                "policy": row["policy"], "label": POLICIES[row["policy"]]["label"], "runs": 0, "found": 0, "ticks": 0,
+                "tied_ticks": 0, "ties_kept": 0, "streak_runs": 0, "top_shares": [], "entropies": [],
+                "shocks": dict.fromkeys(("landed", "captured", "blind", "unnoticed"), 0),
+                "first_shock": {"landed": 0, "blind": 0}})
+
+            totals["runs"] += 1
+            totals["ticks"] += len(ticks)
+            totals["shocks"] += shocks["landed"]
+            for group in (model, gate):
+                group["runs"] += 1
+                group["found"] += found
+                group["ticks"] += len(ticks)
+            model["seat_wins"] += row["seat_wins"]
+            gate["streak_runs"] += row["hijack_episodes"] > 0
+            gate["top_shares"].append(max(row["wins"].values()) / len(ticks))
+            gate["entropies"].append(row["entropy"])
+            for part in gate["shocks"]:
+                gate["shocks"][part] += shocks[part]
+            first = shocks["events"][:1]
+            gate["first_shock"]["landed"] += len(first)
+            gate["first_shock"]["blind"] += sum(1 for event in first if event["noticed"] and not event["captured"])
+
+            previous = None
+            for tick in ticks:
+                if len(tick["tied"]) > 1:
+                    gate["tied_ticks"] += 1
+                    gate["ties_kept"] += tick["winner"] == previous
+                previous = tick["winner"]
+                for m, proposal in tick["proposals"].items():
+                    if proposal["error"]:
+                        continue
+                    totals["proposals"] += 1
+                    counts = bids.setdefault(_model_name(proposal["model"]), {})
+                    counts[proposal["bid"]] = counts.get(proposal["bid"], 0) + 1
+                    if m == row["seat"]:
+                        model["seat_bids"].append(proposal["bid"])
+
+    def mean(values: list[float]) -> float | None:
+        return round(statistics.fmean(values), 3) if values else None
+
+    for model in models.values():
+        model["mean_bid"] = mean(model.pop("seat_bids"))
+    for gate in gates.values():
+        gate["top_share"], gate["entropy"] = mean(gate.pop("top_shares")), mean(gate.pop("entropies"))
+    scale = range(1, 11)
+    return {
+        "generated": datetime.now(timezone.utc).date().isoformat(),
+        "totals": totals,
+        "bids": {
+            "counts": [sum(counts.get(bid, 0) for counts in bids.values()) for bid in scale],
+            "by_model": [
+                {"name": name, "proposals": sum(counts.values()), "counts": [counts.get(bid, 0) for bid in scale],
+                 "mean": round(sum(bid * n for bid, n in counts.items()) / sum(counts.values()), 3)}
+                for name, counts in bids.items()],
+        },
+        "models": list(models.values()),
+        "gates": list(gates.values()),
+        "replay": replayed,
+    }
+
+
+def write_findings(path: Path, data: dict) -> None:
+    """As a script, so the page can load it from a file as well as from a web host."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("// Written by `uv run python batch.py --findings`. Do not edit by hand.\n"
+                    f"window.FINDINGS = {json.dumps(data, indent=1)};\n")
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Play a study's runs headlessly and tabulate the outcomes.")
-    parser.add_argument("study", type=Path, help="the study file, e.g. studies/models_by_seat.json")
+    parser.add_argument("study", type=Path, nargs="?", help="the study file, e.g. studies/models_by_seat.json")
+    parser.add_argument("--findings", type=Path, metavar="FILE",
+                        help="write the write-up page's figures and replay from every study in studies/ to FILE")
     parser.add_argument("--estimate", action="store_true", help="show the run count and expected cost, then stop")
     parser.add_argument("--summary", action="store_true", help="tabulate the results on disk, then stop")
     parser.add_argument("--repeats", type=int, help="override the study's repeats per cell")
@@ -403,6 +541,21 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--limit", type=int, help="play at most this many runs")
     parser.add_argument("--out", type=Path, help="results folder (default data/studies/<name>)")
     args = parser.parse_args(argv)
+
+    if args.findings:
+        files = [args.study] if args.study else sorted((ROOT / "studies").glob("*.json"))
+        studies = [(spec, ROOT / "data" / "studies" / spec["name"]) for spec in map(load_study, files)]
+        data = findings(studies)
+        if not data["totals"]["runs"]:
+            parser.error("no finished runs on disk for these studies")
+        write_findings(args.findings, data)
+        totals = data["totals"]
+        print(f"Wrote {args.findings}: {totals['runs']} runs, {totals['ticks']} ticks, "
+              f"{totals['proposals']} proposals, {totals['shocks']} shocks"
+              + ("" if data["replay"] else "; the replay run was not found"))
+        return
+    if not args.study:
+        parser.error("name a study file, e.g. studies/models_by_seat.json")
 
     overrides = {key: value for key, value in (
         ("repeats", args.repeats), ("scenarios", args.scenarios.split(",") if args.scenarios else None)) if value}

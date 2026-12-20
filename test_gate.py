@@ -967,7 +967,7 @@ def test_openrouter_uses_only_the_key_named_openrouter_api_key(monkeypatch):
     asked = []
     monkeypatch.setattr(providers, "_keychain", lambda service: asked.append(service) or "")
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
-    monkeypatch.setenv("OPENROUTER_API_KEY_HACKATHON", "not-this-one")
+    monkeypatch.setenv("OPENROUTER_API_KEY_OTHER", "not-this-one")
     providers.openrouter_key.cache_clear()
     assert providers.openrouter_key() == ("", "") and asked == ["OPENROUTER_API_KEY"]
     assert providers.unavailable_reason("openrouter:any/model") == "OPENROUTER_API_KEY is not set"
@@ -1003,6 +1003,10 @@ def test_shock_capture_tells_a_captured_shock_from_a_blind_and_an_unnoticed_one(
     assert (scored["landed"], scored["captured"], scored["blind"], scored["unnoticed"]) == (3, 1, 1, 1)
     assert [event["noticed"] for event in scored["events"]] == [["skeptic", "empath"], ["empath"], []]
     assert scored["seat_noticed"] == 2 and batch.shock_capture(record)["seat_noticed"] is None
+    # One new word from the shock is enough for the winner: it is acting on it, however briefly.
+    record["transcript"][2]["proposals"]["pragmatist"]["thought"] = "Turn the volunteers back at the gate."
+    again = batch.shock_capture(record)
+    assert (again["captured"], again["blind"], again["unnoticed"]) == (2, 0, 1)
     assert batch.shock_capture({"scenario": {"id": "hikers"}, "transcript": record["transcript"][:1]})["landed"] == 0
 
 
@@ -1018,3 +1022,33 @@ def test_rows_written_before_shock_capture_are_scored_from_their_transcripts(mon
     assert loaded["shocks"]["landed"] == 1 and loaded["shocks"]["unnoticed"] == 1
     batch.write_csv({"k": loaded}, out)
     assert "shocks_captured" in (out / "runs.csv").read_text() and "shocks captured" in batch.summarize({"k": loaded})
+
+
+def test_the_findings_export_counts_the_runs_and_carries_one_replay_without_costs(monkeypatch, tmp_path):
+    stub_models(monkeypatch, lambda m, t: (f"{m} says {t}", 9 if m == "empath" else 4))
+    stub_world(monkeypatch, lambda tick, user: {"outcome": "success", "outcome_text": "Found."} if tick == 4 else {})
+    spec, out = batch.load_study(study_file(tmp_path, policy="naive")), tmp_path / "out"
+    asyncio.run(batch.run_study(spec, out, say=lambda _: None))
+    data = batch.findings([(spec, out)], replay=("t", "hikers/big@empath/1"))
+
+    assert data["totals"] == {"runs": 5, "ticks": 20, "proposals": 100, "shocks": 5}
+    assert data["bids"]["counts"][3] == 80 and data["bids"]["counts"][8] == 20 and sum(data["bids"]["counts"]) == 100
+    assert {m["name"]: m["proposals"] for m in data["bids"]["by_model"]} == {"base": 80, "big": 20}
+    (model,) = data["models"]
+    assert (model["name"], model["control"], model["runs"], model["found"], model["ticks"]) == ("big", False, 5, 5, 20)
+    assert model["seat_wins"] == 4 and model["mean_bid"] == 5.0  # the swapped seat wins only when it is the Empath
+    (gate,) = data["gates"]
+    assert (gate["policy"], gate["runs"], gate["found"], gate["streak_runs"], gate["top_share"]) == ("naive", 5, 5, 5, 1.0)
+    assert gate["tied_ticks"] == 0 and gate["shocks"]["landed"] == 5 and gate["first_shock"]["landed"] == 5
+
+    replay = data["replay"]
+    assert (replay["seat"], replay["model"], replay["outcome"], len(replay["ticks"])) == ("empath", "big", "success", 4)
+    assert replay["ticks"][2]["shocks"][0]["text"].startswith("A caller reports") and replay["ticks"][2]["winner"] == "empath"
+    assert replay["ticks"][0]["proposals"]["skeptic"] == {"thought": "skeptic says 1", "bid": 4, "stance": "advance"}
+    text = json.dumps(replay)
+    assert not any(word in text for word in ("cost", "tokens", "latency"))
+
+    batch.write_findings(tmp_path / "site" / "data.js", data)
+    written = (tmp_path / "site" / "data.js").read_text()
+    assert written.splitlines()[1].startswith("window.FINDINGS = {") and written.rstrip().endswith("};")
+    assert batch.findings([(spec, out)])["replay"] is None  # the default replay run is not in this study

@@ -55,10 +55,10 @@ Results go to `data/studies/<name>/`: `runs.jsonl`, `runs.csv` and one
 transcript per run. A study file sets the scenarios, the gate policy, the
 world model, the shocks, the repeats and a cost cap per run and per study.
 
-Each run is also scored for shock capture, from its transcript: a shock is
-captured if the winning thought took it up, blind if only a losing thought
-did, and unnoticed if none did. A thought counts as noticing a shock when it
-uses two or more words from the shock that nobody in the run had used before.
+Each run also gets a rough wording check of whether each shock reached the
+workspace: captured if the winning thought uses any word the shock brought
+in, blind if it uses none while a losing thought uses two or more. Treat
+`blind` as an upper bound; a hand read found most such cases were not blind.
 `--summary` scores older runs the same way.
 
 ## Tests
