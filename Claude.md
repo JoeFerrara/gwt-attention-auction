@@ -21,6 +21,7 @@
 - `server.py` — FastAPI server, REST endpoints, SSE event stream (`/api/stream`), and static file serving.
 - `static/index.html` — Live dashboard with provider/model hot-switching, the scenario picker and state-of-the-world strip, 5 module cards, workspace feed, telemetry, shock buttons, End run / New run, the run report dialog, and Run Comparison view.
 - `batch.py` — Headless batch runner for studies: plays every run of a study file (`studies/*.json`) on its own `Engine`, several at once, and writes `data/studies/<name>/runs.jsonl`, `runs.csv` and `transcripts/`. Resumable, with a cost cap per run and per study, and `--estimate` to price a study before it runs.
+- `docs/index.html` — One-page write-up of the batch studies: the finding, a tick-by-tick replay of one saved run, three charts, and the limits. Plain HTML, no build step. It reads `docs/data.js`, which `uv run python batch.py --findings docs/data.js` writes from the saved runs (`batch.findings`); never type a result into the page by hand. The replay run is `batch.FINDINGS_REPLAY`.
 - `test_gate.py` — pytest checks for the four gate policies, hijack detection, entropy, the noisy-JSON fallbacks, module isolation, run endings, the report, and saved sessions.
 
 ## Critical Provider API Rules

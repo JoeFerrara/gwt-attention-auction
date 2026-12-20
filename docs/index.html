@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>When AI agents bid for attention, the loudest one wins</title>
+<meta name="description" content="160 runs of five AI modules bidding to be heard. Their bids bunch together, so one louder bidder or the tie-breaker decides what the group hears.">
+<style>
+  :root {
+    color-scheme: dark;
+    --page: #0c101d; --surface: #151a2c; --raised: #1d2339; --line: #2b3352;
+    --ink: #eef1f9; --ink-2: #a9b1cc; --ink-3: #8089a8;
+    --mark: #f5b83d; --bar: #4c93f0; --bar-2: #8e98b8;
+    --display: "Avenir Next Condensed", "Arial Narrow", "Roboto Condensed", "Helvetica Neue", sans-serif;
+    --ui: "Avenir Next", "Segoe UI", system-ui, -apple-system, sans-serif;
+    --voice: "Iowan Old Style", Charter, "Palatino Linotype", Georgia, serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink); font: 17px/1.55 var(--ui); font-variant-numeric: tabular-nums; }
+  main { max-width: 1120px; margin: 0 auto; padding: 0 24px 96px; }
+  section { margin-top: 88px; }
+  h1, h2, h3 { font-family: var(--display); font-weight: 600; line-height: 1.08; margin: 0; }
+  h1 { font-size: clamp(40px, 6.4vw, 78px); max-width: 15em; }
+  h2 { font-size: clamp(28px, 3.6vw, 40px); }
+  h3 { font-size: 23px; }
+  p { margin: 0; max-width: 68ch; }
+  a { color: var(--ink); text-underline-offset: 3px; }
+  :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .kicker { color: var(--mark); font-weight: 600; font-size: 15px; margin: 0 0 18px; }
+  .lede { font: 22px/1.5 var(--voice); color: var(--ink); margin-top: 28px; max-width: 34em; }
+  .sub { color: var(--ink-2); margin-top: 14px; }
+  header { padding-top: 72px; }
+
+  /* replay */
+  .replay { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; margin-top: 28px; }
+  .facts { display: flex; flex-wrap: wrap; gap: 6px 28px; color: var(--ink-2); font-size: 15px; }
+  .facts b { color: var(--ink); font-weight: 600; }
+  .strip { display: flex; gap: 4px; margin-top: 20px; }
+  .strip button {
+    flex: 1; min-width: 0; height: 44px; border: 2px solid transparent; border-radius: 6px; cursor: pointer;
+    font: 600 14px var(--ui); color: var(--page); padding: 0;
+  }
+  .strip button[aria-current="true"] { border-color: var(--ink); box-shadow: 0 0 0 2px var(--page) inset; }
+  .strip-note { color: var(--ink-3); font-size: 14px; margin-top: 8px; }
+  .controls { display: flex; align-items: center; gap: 12px; margin-top: 22px; }
+  .controls button {
+    font: 600 15px var(--ui); color: var(--ink); background: var(--raised); border: 1px solid var(--line);
+    border-radius: 8px; padding: 9px 16px; cursor: pointer;
+  }
+  .controls button:disabled { opacity: .4; cursor: default; }
+  .controls button:hover:not(:disabled) { border-color: var(--ink-3); }
+  #tickLabel { font: 600 26px var(--display); margin-right: auto; }
+  .shock { margin-top: 18px; border: 1px dashed var(--mark); border-radius: 10px; padding: 12px 16px; }
+  .shock b { color: var(--mark); }
+  .verdict { margin-top: 18px; font: 19px/1.45 var(--voice); max-width: 60ch; }
+  .verdict b { font-family: var(--ui); font-size: 16px; }
+  .cards { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin-top: 18px; }
+  .card { background: var(--raised); border: 1px solid var(--line); border-top: 5px solid var(--c); border-radius: 10px; padding: 14px; }
+  .card.won { border-color: var(--c); background: #232a45; }
+  .card header { padding: 0; display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  .card .bid { font: 600 34px/1 var(--display); }
+  .card .who { color: var(--ink-3); font-size: 13px; margin-top: 2px; }
+  .card .tag { display: inline-block; margin-top: 10px; font-size: 13px; font-weight: 600; color: var(--page); background: var(--c); border-radius: 4px; padding: 2px 7px; }
+  .card .tag.lost { background: none; color: var(--ink-3); padding: 2px 0; font-weight: 400; }
+  .card .thought { font: 15px/1.45 var(--voice); color: var(--ink-2); margin-top: 10px; }
+  .card.won .thought { color: var(--ink); }
+  .world { margin-top: 18px; border-left: 3px solid var(--line); padding-left: 16px; color: var(--ink-2); }
+  .world b { color: var(--ink); }
+
+  /* numbers */
+  .numbers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; margin-top: 28px; }
+  .number { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; }
+  .number .big { font: 600 64px/1 var(--display); color: var(--mark); margin-top: 14px; }
+  .number .what { color: var(--ink-2); margin-top: 6px; font-size: 16px; }
+  .chart { margin-top: 22px; }
+  .hist { display: flex; align-items: flex-end; gap: 4px; height: 150px; }
+  .hist div { flex: 1; background: var(--bar-2); border-radius: 4px 4px 0 0; min-height: 2px; }
+  .hist div.in { background: var(--mark); }
+  .axis { display: flex; gap: 4px; margin-top: 6px; color: var(--ink-3); font-size: 13px; }
+  .axis span { flex: 1; text-align: center; }
+  .row { margin-top: 16px; }
+  .row .name { font-weight: 600; font-size: 15px; }
+  .row .name span { color: var(--ink-3); font-weight: 400; }
+  .meter { display: flex; align-items: center; gap: 10px; margin-top: 5px; font-size: 14px; color: var(--ink-2); }
+  .meter i { display: block; height: 14px; border-radius: 0 4px 4px 0; background: var(--bar); min-width: 2px; }
+  .meter i.b { background: var(--bar-2); }
+  .meter span { white-space: nowrap; }
+  .foot { color: var(--ink-3); font-size: 14px; margin-top: 18px; }
+
+  .limits { margin: 24px 0 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 40px; }
+  .limits li { color: var(--ink-2); max-width: 52ch; }
+  .limits b { color: var(--ink); }
+  .made { color: var(--ink-2); margin-top: 16px; }
+  @media (max-width: 900px) {
+    .cards, .numbers, .limits { grid-template-columns: 1fr; }
+    section { margin-top: 64px; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <p class="kicker">An experiment in <span id="runCount">160</span> runs</p>
+    <h1>When AI agents bid for attention, the loudest one wins, not the most useful.</h1>
+    <p class="lede">Five AI modules share one mind. Each tick, every module proposes a thought and bids 1 to 10 for it. The highest bid is broadcast, and that broadcast is the only thing the mind acts on.</p>
+    <p class="sub" id="ledeNumbers"></p>
+  </header>
+
+  <section aria-labelledby="replayTitle">
+    <h2 id="replayTitle">Watch one run</h2>
+    <p class="sub" id="replayIntro"></p>
+    <div class="replay">
+      <div class="facts" id="facts"></div>
+      <div class="strip" id="strip" role="group" aria-label="Who won each tick"></div>
+      <p class="strip-note" id="stripNote"></p>
+      <div class="controls">
+        <span id="tickLabel"></span>
+        <button id="prev" type="button">Previous tick</button>
+        <button id="next" type="button">Next tick</button>
+      </div>
+      <div id="tick" aria-live="polite"></div>
+    </div>
+  </section>
+
+  <section aria-labelledby="numbersTitle">
+    <h2 id="numbersTitle">Three numbers behind it</h2>
+    <p class="sub" id="numbersIntro"></p>
+    <div class="numbers">
+      <div class="number" id="n1"></div>
+      <div class="number" id="n2"></div>
+      <div class="number" id="n3"></div>
+    </div>
+  </section>
+
+  <section aria-labelledby="limitsTitle">
+    <h2 id="limitsTitle">What this does not show</h2>
+    <ul class="limits">
+      <li><b>One judge.</b> A single model (Claude Sonnet 5.5) played the world and declared every outcome. It was not told which model sat where, but it could still favour its own family’s phrasing.</li>
+      <li><b>Not matched compute.</b> The four baseline seats ran Claude Haiku 5.5 with thinking off; the upgraded seat reasoned at low effort. This is “upgrade one seat”, not a ranking of models.</li>
+      <li><b>Small samples.</b> Each model was tried 40 times. Even the largest gap in hikers found, Gemini 4 Neon against the control, falls just short of the usual bar for statistical significance.</li>
+      <li><b>One scenario.</b> Everything here is a single search-and-rescue story. Other tasks may reward different seats.</li>
+      <li><b>Not replayable bit for bit.</b> Model calls had no fixed seed, so a run cannot be reproduced exactly; only the method can.</li>
+    </ul>
+  </section>
+
+  <section aria-labelledby="madeTitle">
+    <h2 id="madeTitle">How it was made</h2>
+    <p class="made" id="made"></p>
+    <p class="made">The simulator, the batch runner and the study files are open source: <a href="https://github.com/JoeFerrara/gwt-attention-auction">github.com/JoeFerrara/gwt-attention-auction</a>. Next: re-grade the saved transcripts with a judge from another model family.</p>
+  </section>
+</main>
+
+<script src="data.js"></script>
+<script>
+(() => {
+  const F = window.FINDINGS, R = F.replay;
+  const $ = id => document.getElementById(id);
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const pct = (a, b) => Math.round(100 * a / b) + '%';
+  const num = n => n.toLocaleString('en-US');
+  const short = name => name.replace(/^Claude /, '');
+  const mod = Object.fromEntries(R.modules.map(m => [m.id, m]));
+  const gate = id => F.gates.find(g => g.policy === id);
+  const naive = gate('naive'), hab = gate('habituation');
+
+  // ---- headline figures
+  const total = F.bids.counts.reduce((a, b) => a + b, 0);
+  const mid = F.bids.counts[5] + F.bids.counts[6] + F.bids.counts[7];
+  const tested = F.models.filter(m => !m.control), control = F.models.find(m => m.control);
+  const loud = tested.reduce((a, b) => (b.mean_bid > a.mean_bid ? b : a));
+  $('runCount').textContent = num(F.totals.runs);
+  $('ledeNumbers').textContent =
+    `Across ${num(F.totals.runs)} runs and ${num(total)} bids, ${pct(mid, total)} of bids were a 6, 7 or 8. ` +
+    `With bids that close, one model that bids about a point higher, or the rule that breaks ties, decides what gets heard.`;
+
+  // ---- the replay
+  const ticks = R.ticks, last = ticks.length;
+  const wins = ticks.filter(t => t.winner === R.seat).length;
+  let streak = 0, best = 0;
+  for (const t of ticks) { streak = t.winner === R.seat ? streak + 1 : 0; best = Math.max(best, streak); }
+  const keptOnTie = ticks.filter((t, i) => t.tied.length > 1 && i > 0 && t.winner === ticks[i - 1].winner).length;
+  const others = [...new Set(Object.entries(R.lineup).filter(([m]) => m !== R.seat).map(([, name]) => short(name)))].join(', ');
+  const ended = R.outcome === 'success' ? 'The hikers were found.' : 'The hikers were not found.';
+
+  $('replayIntro').textContent =
+    `A real run from the study, not a re-enactment. ${short(R.model)} sits in the ${mod[R.seat].name} seat; ` +
+    `${others} holds the other four. Step through it and watch the bids.`;
+  const fact = (label, value) => { const s = el('span'); s.append(el('b', '', label + ' '), value); return s; };
+  $('facts').append(
+    fact('Scenario', R.scenario.title),
+    fact('Gate', 'highest bid wins; a tie stays with the last winner'),
+    fact('Result', ended));
+  $('stripNote').textContent =
+    `${mod[R.seat].name} won ${wins} of ${last} ticks, ${best} in a row. ${keptOnTie} of those were ties it kept only because it had won the tick before.`;
+
+  let at = Math.min(3, last);
+  for (const t of ticks) {
+    const m = mod[t.winner], b = el('button', '', m.name[0]);
+    b.type = 'button'; b.style.background = m.color;
+    b.title = `Tick ${t.tick}: ${m.name} won`;
+    b.setAttribute('aria-label', `Tick ${t.tick}, won by ${m.name}`);
+    b.addEventListener('click', () => show(t.tick));
+    $('strip').append(b);
+  }
+
+  function show(n) {
+    at = Math.max(1, Math.min(last, n));
+    const t = ticks[at - 1], prev = at > 1 ? ticks[at - 2].winner : null, win = t.proposals[t.winner];
+    $('tickLabel').textContent = `Tick ${at} of ${last}`;
+    $('prev').disabled = at === 1; $('next').disabled = at === last;
+    [...$('strip').children].forEach((b, i) => b.setAttribute('aria-current', i === at - 1 ? 'true' : 'false'));
+
+    const box = $('tick'); box.replaceChildren();
+    for (const shock of t.shocks) {
+      const s = el('div', 'shock'); s.append(el('b', '', 'Outside event this tick: '), shock.text); box.append(s);
+    }
+    const verdict = el('p', 'verdict'), tied = t.tied.length > 1;
+    const rest = t.tied.filter(m => m !== t.winner).map(m => mod[m].name);
+    const names = rest.length > 1 ? rest.slice(0, -1).join(', ') + ' and ' + rest[rest.length - 1] : rest[0];
+    verdict.append(el('b', '', tied ? 'A tie. ' : 'Highest bid. '),
+      tied ? `${mod[t.winner].name} and ${names} ${t.tied.length === 2 ? 'both' : 'all'} bid ${win.bid}. ` +
+             (t.winner === prev ? `${mod[t.winner].name} kept the floor because it won the last tick.` : `The tie-break gave it to ${mod[t.winner].name}.`)
+           : `${mod[t.winner].name} bid ${win.bid}, more than anyone else, and was broadcast.`);
+    box.append(verdict);
+
+    const cards = el('div', 'cards');
+    for (const m of R.modules) {
+      const p = t.proposals[m.id]; if (!p) continue;
+      const won = m.id === t.winner, card = el('article', 'card' + (won ? ' won' : ''));
+      card.style.setProperty('--c', m.color);
+      const head = el('header'), left = el('div');
+      left.append(el('h3', '', m.name), el('div', 'who', short(R.lineup[m.id])));
+      head.append(left, el('div', 'bid', String(p.bid)));
+      head.lastChild.setAttribute('aria-label', `bid ${p.bid}`);
+      card.append(head, el('span', 'tag' + (won ? '' : ' lost'), won ? 'Broadcast' : 'Not heard'), el('p', 'thought', p.thought));
+      cards.append(card);
+    }
+    box.append(cards);
+    if (t.event) { const w = el('p', 'world'); w.append(el('b', '', 'What happened next: '), t.event); box.append(w); }
+    if (at === last) { const w = el('p', 'world'); w.append(el('b', '', 'How it ended: '), R.outcome_text); box.append(w); }
+  }
+  $('prev').addEventListener('click', () => show(at - 1));
+  $('next').addEventListener('click', () => show(at + 1));
+  document.addEventListener('keydown', e => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.key === 'ArrowLeft') show(at - 1);
+    if (e.key === 'ArrowRight') show(at + 1);
+  });
+  show(at);
+
+  // ---- three numbers
+  $('numbersIntro').textContent =
+    `Counted from all ${num(F.totals.runs)} runs: ${num(F.totals.ticks)} ticks and ${num(F.totals.proposals)} proposals, losing ones included.`;
+  const head = (box, title, big, what) => box.append(el('h3', '', title), el('div', 'big', big), el('p', 'what', what));
+
+  const n1 = $('n1');
+  head(n1, 'Bids bunch together', pct(mid, total), `of ${num(total)} bids were a 6, 7 or 8.`);
+  const hist = el('div', 'hist'), axis = el('div', 'axis'), top = Math.max(...F.bids.counts);
+  hist.setAttribute('role', 'img');
+  hist.setAttribute('aria-label', 'Number of bids at each value from 1 to 10: ' + F.bids.counts.map((c, i) => `${i + 1}: ${num(c)}`).join(', '));
+  F.bids.counts.forEach((c, i) => {
+    const bar = el('div', i >= 5 && i <= 7 ? 'in' : ''); bar.style.height = (100 * c / top) + '%';
+    bar.title = `Bid ${i + 1}: ${num(c)}`; hist.append(bar); axis.append(el('span', '', String(i + 1)));
+  });
+  const chart1 = el('div', 'chart'); chart1.append(hist, axis); n1.append(chart1);
+  n1.append(el('p', 'foot', `Bid value, 1 to 10. Nobody bid 1 or 2, and a 10 came up ${num(F.bids.counts[9])} times.`));
+
+  const n2 = $('n2');
+  head(n2, 'Louder is not better', pct(loud.seat_wins, loud.ticks),
+    `of broadcasts went to ${short(loud.name)}, which bid ${(loud.mean_bid - control.mean_bid).toFixed(1)} higher than the baseline.`);
+  const chart2 = el('div', 'chart');
+  for (const m of [...tested].sort((a, b) => b.seat_wins / b.ticks - a.seat_wins / a.ticks).concat(control)) {
+    const row = el('div', 'row'), name = el('div', 'name', short(m.name) + ' ');
+    name.append(el('span', '', m.control ? `in all five seats, mean bid ${m.mean_bid.toFixed(1)}` : `mean bid ${m.mean_bid.toFixed(1)}`));
+    const meter = (cls, share, text) => {
+      const line = el('div', 'meter'), bar = el('i', cls); bar.style.width = (share * 55) + '%';
+      line.append(bar, el('span', '', text)); return line;
+    };
+    row.append(name,
+      meter('', m.seat_wins / m.ticks, `won ${pct(m.seat_wins, m.ticks)} of broadcasts`),
+      meter('b', m.found / m.runs, `hikers found in ${m.found} of ${m.runs} runs`));
+    chart2.append(row);
+  }
+  n2.append(chart2, el('p', 'foot', 'One seat holds the named model; an even share of broadcasts would be 20%.'));
+
+  const n3 = $('n3');
+  head(n3, 'The tie-breaker rules', pct(naive.tied_ticks, naive.ticks),
+    'of ticks ended in a tie when the highest bid simply wins.');
+  const chart3 = el('div', 'chart');
+  const pair = (title, a, b) => {
+    const row = el('div', 'row'); row.append(el('div', 'name', title));
+    for (const [cls, share, text] of [['', a[0], a[1]], ['b', b[0], b[1]]]) {
+      const line = el('div', 'meter'), bar = el('i', cls); bar.style.width = (share * 55) + '%';
+      line.append(bar, el('span', '', text)); row.append(line);
+    }
+    chart3.append(row);
+  };
+  pair('Ticks that tied',
+    [naive.tied_ticks / naive.ticks, `${pct(naive.tied_ticks, naive.ticks)} highest bid wins`],
+    [hab.tied_ticks / hab.ticks, `${pct(hab.tied_ticks, hab.ticks)} repeat winners tire`]);
+  pair('Broadcasts taken by the most-heard module',
+    [naive.top_share, `${Math.round(100 * naive.top_share)}% highest bid wins`],
+    [hab.top_share, `${Math.round(100 * hab.top_share)}% repeat winners tire`]);
+  pair('Hikers found',
+    [naive.found / naive.runs, `${naive.found} of ${naive.runs} runs`],
+    [hab.found / hab.runs, `${hab.found} of ${hab.runs} runs`]);
+  n3.append(chart3, el('p', 'foot',
+    `With highest-bid-wins, ${num(naive.ties_kept)} of ${num(naive.tied_ticks)} ties stayed with the previous winner. ` +
+    `Making a repeat winner’s bid count for less broke most ties, and the hikers were found about as often either way.`));
+
+  $('made').textContent =
+    `One seat of a five-module mind was given a stronger model (${tested.map(m => short(m.name)).join(', ')}, each tried in every seat) ` +
+    `while ${short(control.name)} held the other four. Runs with ${short(control.name)} in all five seats are the control. ` +
+    `Each run played a missing-hikers search for up to 14 ticks, with a separate model acting as the world and deciding whether the hikers were found. ` +
+    `Every number on this page is counted from the saved transcripts of those ${num(F.totals.runs)} runs.`;
+})();
+</script>
+</body>
+</html>

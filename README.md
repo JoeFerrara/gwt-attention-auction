@@ -61,6 +61,16 @@ in, blind if it uses none while a losing thought uses two or more. Treat
 `blind` as an upper bound; a hand read found most such cases were not blind.
 `--summary` scores older runs the same way.
 
+### The findings page
+
+`docs/index.html` is a one-page write-up of the two studies with one saved
+run to step through. Open the file in a browser; it needs no server. Its
+figures and the replay come from `docs/data.js`, which is generated:
+
+```bash
+uv run python batch.py --findings docs/data.js
+```
+
 ## Tests
 
 ```bash
@@ -79,6 +89,7 @@ Model calls are stubbed, so the tests need no keys and no network.
 | `server.py` | FastAPI endpoints and the SSE stream |
 | `static/index.html` | The dashboard, plain HTML with inline CSS and JS |
 | `batch.py` | Headless runner for studies in `studies/` |
+| `docs/` | The findings page and its generated data |
 | `test_gate.py` | Tests for the gate, isolation, the world, saved sessions and the batch runner |
 
 Runs are saved to `data/session.json`, which is not committed.
